@@ -828,13 +828,13 @@
         <edgeStyle lineWidth="2" isRounded="true" isEdgeDash="false" maxRadiusOfCorners="10"/>
     </edge>
     <edge dialect="base" id="BjKPCylyBFRQYZNY52-54" type="line" label="" source="kqRZZZaIueUMFGOhbLgu-52" target="kqRZZZaIueUMFGOhbLgu-54" endArrow=">" startArrow="none">
-        <lineGeometry startX="3500" startY="650" endX="3300" endY="580"/>
+        <lineGeometry startX="3538" startY="668" endX="3662" endY="562"/>
         <status state="locked"/>
         <background color="#5b6478"/>
         <edgeStyle lineWidth="2" isRounded="true" isEdgeDash="false" maxRadiusOfCorners="10"/>
     </edge>
     <edge dialect="base" id="BjKPCylyBFRQYZNY52-55" type="line" label="" source="kqRZZZaIueUMFGOhbLgu-52" target="kqRZZZaIueUMFGOhbLgu-55" endArrow=">" startArrow="none">
-        <lineGeometry startX="3500" startY="650" endX="3700" endY="580"/>
+        <lineGeometry startX="3462" startY="668" endX="3338" endY="562"/>
         <status state="locked"/>
         <background color="#5b6478"/>
         <edgeStyle lineWidth="2" isRounded="true" isEdgeDash="false" maxRadiusOfCorners="10"/>

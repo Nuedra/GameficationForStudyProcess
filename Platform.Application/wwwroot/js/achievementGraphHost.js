@@ -2,6 +2,13 @@
     const mountedApps = new Map();
     let csrfToken = null;
 
+    // Blazor может удалить контейнер при переходе на другую страницу.
+    const observer = new MutationObserver(() => {
+        for (const [id, entry] of mountedApps) {
+            if (!entry.container.isConnected) unmount(id);
+        }
+    });
+
     async function protectedGraphFetch(url, options) {
         if (!csrfToken) {
             const tokenResponse = await fetch('/api/auth/csrf', { credentials: 'include' });
@@ -44,8 +51,17 @@
             ? Math.round(height * effectiveWidth / width)
             : Math.round(effectiveWidth * 0.62);
 
-        unmount(elementId);
-        container.textContent = "Загрузка графа...";
+        let entry = mountedApps.get(elementId);
+        if (!entry || entry.container !== container || entry.courseId !== courseId || entry.year !== year) {
+            unmount(elementId);
+            entry = { container, courseId, year, props: window.Vue.shallowRef(null), app: null };
+            mountedApps.set(elementId, entry);
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+        const request = Symbol();
+        entry.request = request;
+        const isCurrent = () => mountedApps.get(elementId) === entry && entry.request === request;
+        if (!entry.app) container.textContent = "Загрузка графа...";
 
         try {
             const baseUrl = `/api/student/courses/${courseId}/${year}/achievements/graph`;
@@ -60,43 +76,48 @@
                 ? await protectedGraphFetch(url, requestOptions)
                 : await fetch(url, requestOptions);
 
+            if (!isCurrent()) return "";
             if (!response.ok) {
-                container.textContent = "";
-                return await formatError(response);
+                const message = await formatError(response);
+                if (!isCurrent()) return "";
+                unmount(elementId);
+                return message;
             }
 
             const xml = await response.text();
-            container.textContent = "";
+            if (!isCurrent()) return "";
+            entry.props.value = {
+                xmlData: xml,
+                width: effectiveWidth,
+                height: effectiveHeight,
+                showAnalysisControls: true,
+                celebrateUpdates: useRefresh
+            };
 
-            const app = window.Vue.createApp({
-                render() {
-                    return window.Vue.h(graphLibrary.GraphComponent, {
-                        xmlData: xml,
-                        width: effectiveWidth,
-                        height: effectiveHeight
-                    });
-                }
-            });
-
-            app.mount(container);
-            mountedApps.set(elementId, app);
-
+            if (!entry.app) {
+                container.textContent = "";
+                entry.app = window.Vue.createApp({
+                    render() {
+                        return window.Vue.h(graphLibrary.GraphComponent, entry.props.value);
+                    }
+                });
+                entry.app.mount(container);
+            }
             return "";
         } catch (error) {
+            if (!isCurrent()) return "";
             unmount(elementId);
             return "Не удалось загрузить граф достижений. Повторите запрос.";
         }
     }
 
     function unmount(elementId) {
-        const existing = mountedApps.get(elementId);
-        if (existing) {
-            existing.unmount();
-            mountedApps.delete(elementId);
-        }
-        const container = document.getElementById(elementId);
-        if (container)
-            container.textContent = "";
+        const entry = mountedApps.get(elementId);
+        if (!entry) return;
+        mountedApps.delete(elementId);
+        entry.app?.unmount();
+        entry.container.textContent = "";
+        if (!mountedApps.size) observer.disconnect();
     }
 
     async function formatError(response) {

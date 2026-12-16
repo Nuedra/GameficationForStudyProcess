@@ -11,11 +11,12 @@ import {
     refreshedAchievementGraphXml
 } from './fixtures/achievementGraphXml';
 
-async function mountGraph(xml = achievementGraphXml) {
+async function mountGraph(xml = achievementGraphXml, props: Record<string, unknown> = {}) {
     const wrapper = mount(GraphComponent, {
         attachTo: document.body,
         props: {
-            xmlData: xml
+            xmlData: xml,
+            ...props
         }
     });
 
@@ -79,6 +80,49 @@ describe('GraphComponent', () => {
         expect(vm.graph._scale).toBe(1);
         expect(vm.graph._offsetX).toBeCloseTo(47);
         expect(vm.graph._offsetY).toBeCloseTo(50);
+    });
+
+    it('keeps NIR arrows readable when zoomed out and clear of the highlighted node', async () => {
+        const xml = achievementGraphXml.replace('id="available-edge"', 'id="available-edge" endArrow=">"');
+        const wrapper = await mountGraph(xml, { showAnalysisControls: true });
+        const graph = (wrapper.vm as any).graph;
+        const edge = graph.getEdge('available-edge');
+        graph.zoomAt(127, 130, 0.32);
+        runAnimationFrames();
+        const head = edge._endArrow.geometry();
+        expect((head.tip.x - head.left.x) * graph.viewportScale).toBeCloseTo(8);
+        expect((edge._endX - head.tip.x) * graph.viewportScale).toBeCloseTo(3);
+        expect(head.join.x).toBeLessThan(head.tip.x);
+        await wrapper.findAll('.graph-modes button')[1].trigger('click');
+        await wrapper.get('canvas').trigger('click', { clientX: 127, clientY: 130 });
+        expect(edge._endArrow.geometry().tip.x).toBeLessThan(head.tip.x);
+        graph.zoomAt(127, 130, 15);
+        const enlarged = edge._endArrow.geometry();
+        expect((enlarged.tip.x - enlarged.left.x) * graph.viewportScale).toBeCloseTo(20);
+        wrapper.unmount();
+    });
+
+    it('highlights a bent arrow along its real segments and keeps its tip on hover and click', async () => {
+        const xml = '<graph><edge id="bent" type="line" endArrow="triangle"><status state="locked"/>' +
+            '<lineGeometry startX="0" startY="100" endX="100" endY="0"/>' +
+            '<internalPoint x="100" y="100"/></edge></graph>';
+        const wrapper = await mountGraph(xml);
+        const edge = (wrapper.vm as any).graph.getEdge('bent');
+        expect(edge.is_inside(50, 100)).toBe(true);
+        expect(edge.is_inside(100, 50)).toBe(true);
+        expect(edge.is_inside(50, 50)).toBe(false);
+        const head = edge._endArrow.geometry();
+        expect(head.tip.x).toBe(100);
+        expect(head.tip.y).toBeLessThan(head.left.y);
+        const ctx = getLatestCanvasContext();
+        for (const draw of ['draw_hovered', 'draw_clicked']) {
+            const start = ctx.calls.length;
+            edge[draw](ctx);
+            const calls = ctx.calls.slice(start);
+            expect(calls).toContainEqual({ name: 'moveTo', args: [head.tip.x, head.tip.y] });
+            expect(calls).toContainEqual({ name: 'fill', args: [] });
+        }
+        wrapper.unmount();
     });
 
     it('draws edges before nodes on canvas', async () => {
@@ -174,5 +218,144 @@ describe('GraphComponent', () => {
 
         expect(vm.getNodes()).toHaveLength(0);
         expect(vm.getEdges()).toHaveLength(0);
+    });
+
+    it('keeps NIR styles and celebrates only newly earned nodes on refresh', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { celebrateUpdates: true });
+        const vm = wrapper.vm as any;
+        expect(vm.graph.getNode('earned-node')._celebrationUntil).toBeUndefined();
+        await wrapper.setProps({ xmlData: refreshedAchievementGraphXml });
+        runAnimationFrames();
+        const node = vm.graph.getNode('locked-node');
+        expect(node._color).toBe('#4caf50');
+        expect(node._celebrationUntil).toBeGreaterThan(performance.now());
+        expect(vm.graph.getNode('earned-node')._celebrationUntil).toBeUndefined();
+        expect(getLatestCanvasContext().calls).toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
+        node._celebrationUntil = 0;
+        runAnimationFrames();
+        const count = getLatestCanvasContext().calls.length;
+        runAnimationFrames();
+        expect(getLatestCanvasContext().calls).toHaveLength(count);
+        wrapper.unmount();
+    });
+
+    it('keeps the focus at depth zero, hides nodes and edges, and stops on unmount', async () => {
+        const xml = '<graph dialect="steps">' +
+            '<node id="a" type="step"><geometry x="80" y="80" radius="24"/><status flag="new"/></node>' +
+            '<node id="b" type="step" flag="available"><geometry x="180" y="80" radius="24"/></node>' +
+            '<node id="c" type="step" status="achieved"><geometry x="280" y="80" radius="24"/></node>' +
+            '<node id="d" type="step" status="hidden"><geometry x="380" y="80" radius="24"/></node>' +
+            '<edge id="ab" type="line" from="a" to="b"><geometry/></edge>' +
+            '<edge id="bc" type="line" sourceId="b" targetId="c"><geometry/></edge>' +
+            '<edge id="cd" type="line" source="c" target="d"><geometry/></edge></graph>';
+        const dialectData = '<dialect name="steps"><allowedNode type="step" baseType="circle">' +
+            '<neighborhoodRule triggerState="new" displayMode="focus-second-hop" focusAnimation="pulse" ' +
+            'neighborColor="green" secondHopColor="blue"/></allowedNode><allowedEdge type="line"/></dialect>';
+        const wrapper = await mountGraph(xml, { dialectData });
+        const vm = wrapper.vm as any;
+        const graph = vm.graph;
+        expect(graph.getNeighborhoodEffect(graph.getNode('a'))).toMatchObject({ depth: 0, animation: 'pulse' });
+        expect(graph.getNeighborhoodEffect(graph.getNode('b'))).toMatchObject({ depth: 1, color: 'green' });
+        expect(graph.getNeighborhoodEffect(graph.getNode('c'))).toMatchObject({ depth: 2, color: 'blue' });
+        expect(graph.isItemHidden(graph.getEdge('cd'))).toBe(true);
+        expect(vm.getObjectAt(380 + graph._offsetX, 80 + graph._offsetY)).toBeNull();
+        expect(vm.checkReachability('a').reachableIds).toEqual(['a', 'b', 'c']);
+        wrapper.unmount();
+        const count = getLatestCanvasContext().calls.length;
+        runAnimationFrames();
+        expect(getLatestCanvasContext().calls).toHaveLength(count);
+    });
+
+    it('switches analysis modes without replacing server colors or lock icons', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true });
+        const vm = wrapper.vm as any;
+        const controls = wrapper.findAll('.graph-modes button');
+        const canvas = wrapper.find('canvas');
+        const click = { clientX: 127, clientY: 130 };
+        const target = vm.graph.getNode('locked-node');
+        await controls[1].trigger('click');
+        await canvas.trigger('click', click);
+        runAnimationFrames();
+        expect(vm.graph.getNeighborhoodEffect(target)?.depth).toBe(1);
+        expect(target._color).toBe('#cfd8dc');
+        expect(target._label_info.icon).toBe('lock');
+        await controls[2].trigger('click');
+        await canvas.trigger('click', click);
+        expect(vm.graph.getReachabilityEffect(target)?.animation).toBe('pulse');
+        await controls[0].trigger('click');
+        expect(vm.graph.getRenderEffect(target)).toBeUndefined();
+        await canvas.trigger('contextmenu', { clientX: 5, clientY: 5 });
+        expect(wrapper.find('.graph-context-menu').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it.each(['Соседи', 'Достижимость'])('moves and toggles the focus in %s without leaving the mode', async (mode) => {
+        const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true });
+        const graph = (wrapper.vm as any).graph;
+        const button = wrapper.findAll('.graph-modes button').find(item => item.text() === mode)!;
+        const canvas = wrapper.get('canvas');
+        const first = { clientX: 127, clientY: 130 };
+        const second = { clientX: 272, clientY: 130 };
+        await button.trigger('click');
+        const initialHint = wrapper.get('.graph-hint').text();
+
+        await canvas.trigger('click', first);
+        expect(graph.getRenderEffect(graph.getNode('earned-node')).color).toBe('#8055cc');
+        await canvas.trigger('click', second);
+        expect(graph.getRenderEffect(graph.getNode('locked-node')).color).toBe('#8055cc');
+        await canvas.trigger('click', second);
+
+        expect(graph.getRenderEffect(graph.getNode('earned-node'))).toBeUndefined();
+        expect(graph.getRenderEffect(graph.getNode('locked-node'))).toBeUndefined();
+        expect(button.attributes('aria-pressed')).toBe('true');
+        expect(wrapper.get('.graph-hint').text()).toBe(initialHint);
+        await canvas.trigger('click', first);
+        expect(graph.getRenderEffect(graph.getNode('earned-node'))).toBeDefined();
+        await canvas.trigger('click', { clientX: 5, clientY: 5 });
+        expect(graph.getRenderEffect(graph.getNode('earned-node'))).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it('renders a static reachability color around NIR nodes without a redraw loop', async () => {
+        const wrapper = await mountGraph(achievementGraphXml);
+        const vm = wrapper.vm as any;
+        vm.checkReachability('earned-node', true, { reachableColor: '#2255aa' });
+        runAnimationFrames();
+        const calls = getLatestCanvasContext().calls;
+        expect(calls).toContainEqual({ name: 'set:strokeStyle', args: ['#2255aa'] });
+        expect(vm.graph.getNode('earned-node')._color).toBe('#4caf50');
+        const count = calls.length;
+        runAnimationFrames();
+        expect(calls).toHaveLength(count);
+        wrapper.unmount();
+    });
+
+    it('handles directed XML, temporary hiding, repeated clicks and editable viewport coordinates', async () => {
+        const xml = '<graph><reachability from="b" display="hidden"/>' +
+            '<node id="a" type="circle" label="A"><geometry x="50" y="80" radius="20"/></node>' +
+            '<node id="b" type="circle" label="B"><geometry x="180" y="80" radius="20"/></node>' +
+            '<edge id="ab" type="line" from="a" to="b" direction="forward"><geometry/></edge></graph>';
+        const wrapper = await mountGraph(xml, { editable: true });
+        const vm = wrapper.vm as any;
+        const graph = vm.graph;
+        expect(graph.isItemHidden(graph.getNode('a'))).toBe(true);
+        expect(graph.isItemHidden(graph.getEdge('ab'))).toBe(true);
+        vm.clearReachabilityEffect();
+        expect(graph.isItemHidden(graph.getNode('a'))).toBe(false);
+        const canvas = wrapper.find('canvas');
+        const position = { clientX: 400, clientY: 300 };
+        await canvas.trigger('click', position);
+        expect(graph.getNode('b')._label_info.font).toContain('bold');
+        await canvas.trigger('click', position);
+        expect(graph.getNode('b')._label_info.font).not.toContain('bold');
+        await wrapper.setProps({ vertexClickMode: 'sticky' });
+        await canvas.trigger('click', position);
+        await canvas.trigger('click', position);
+        expect(graph.getNode('b')._label_info.font).toContain('bold');
+        graph.zoomAt(400, 300, 1.5);
+        await canvas.trigger('contextmenu', { clientX: 550, clientY: 300 });
+        await wrapper.get('.graph-context-menu button').trigger('click');
+        expect(vm.getObjectAt(550, 300)).toMatchObject({ _type: 'circle', _x: 280, _y: 80 });
+        wrapper.unmount();
     });
 });

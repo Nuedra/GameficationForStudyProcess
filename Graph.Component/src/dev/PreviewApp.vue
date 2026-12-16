@@ -2,22 +2,31 @@
     <main class="preview-page">
         <header class="preview-toolbar">
             <div>
-                <h1>Achievement Graph Preview</h1>
+                <h1>Предпросмотр графа</h1>
                 <p>{{ statusText }}</p>
             </div>
             <div class="toolbar-actions">
-                <button
+                <select v-model="exampleIndex" aria-label="Пример графа">
+                    <option v-for="(example, index) in previewExamples" :key="example.title" :value="index">
+                        {{ example.title }}
+                    </option>
+                </select>
+                <button v-if="exampleIndex === 0"
                     type="button"
                     :class="{ active: mode === 'initial' }"
                     @click="showInitial">
                     До обновления
                 </button>
-                <button
+                <button v-if="exampleIndex === 0"
                     type="button"
                     :class="{ active: mode === 'refreshed' }"
                     @click="showRefreshed">
                     После обновления
                 </button>
+                <label>
+                    <input type="checkbox" v-model="stickyLabels" />
+                    Фиксировать выделение подписи
+                </label>
                 <button type="button" @click="resetViewport">
                     Сбросить вид
                 </button>
@@ -27,7 +36,13 @@
         <section class="graph-stage">
             <GraphComponent
                 ref="graphComponent"
-                :xml-data="graphXml"
+                :key="exampleIndex"
+                :show-analysis-controls="exampleIndex === 0"
+                :dialect-data="example.dialect"
+                celebrate-updates
+                editable
+                :vertex-click-mode="vertexClickMode"
+                :xml-data="example.xml || graphXml"
                 :width="920"
                 :height="520" />
         </section>
@@ -42,6 +57,8 @@
         refreshedPreviewGraphXml
     } from './previewGraphXml';
 
+    import { previewExamples } from './previewExamples';
+
     type PreviewMode = 'initial' | 'refreshed';
 
     export default defineComponent({
@@ -54,12 +71,22 @@
         data() {
             return {
                 mode: 'initial' as PreviewMode,
+                stickyLabels: false,
+                previewExamples,
+                exampleIndex: 0,
                 graphXml: initialPreviewGraphXml
             };
         },
 
         computed: {
+            example(): (typeof previewExamples)[number] {
+                return this.previewExamples[this.exampleIndex];
+            },
+            vertexClickMode(): 'toggle' | 'sticky' {
+                return this.stickyLabels ? 'sticky' : 'toggle';
+            },
             statusText(): string {
+                if (this.example.description) return this.example.description;
                 return this.mode === 'initial'
                     ? 'Старт получен, практика доступна, экзамен закрыт.'
                     : 'Практика получена, экзамен стал доступен.';
@@ -96,7 +123,7 @@
         font-family: Arial, Helvetica, sans-serif;
     }
 
-    button {
+    button, select {
         border: 1px solid #aeb8c8;
         border-radius: 6px;
         background: white;
@@ -147,6 +174,7 @@
     }
 
     .toolbar-actions {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
         gap: 8px;

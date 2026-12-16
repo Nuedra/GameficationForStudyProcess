@@ -16,6 +16,9 @@
             <GraphComponent
                 v-if="graphXml"
                 ref="graphComponent"
+                :key="courseId + '-' + year"
+                show-analysis-controls
+                celebrate-updates
                 :xml-data="graphXml"
                 :width="width"
                 :height="height" />
@@ -75,6 +78,11 @@
             };
         },
 
+        watch: {
+            courseId: 'clearGraph',
+            year: 'clearGraph'
+        },
+
         methods: {
             async drawGraph(): Promise<void> {
                 await this.loadGraph(() =>
@@ -115,7 +123,10 @@
                 this.errorMessage = '';
 
                 try {
-                    this.graphXml = await loader();
+                    const { courseId, year } = this;
+                    const xml = await loader();
+                    if (courseId !== this.courseId || year !== this.year) return;
+                    this.graphXml = xml;
                     this.$emit(eventName, this.graphXml);
                 } catch (error) {
                     this.handleError(error);

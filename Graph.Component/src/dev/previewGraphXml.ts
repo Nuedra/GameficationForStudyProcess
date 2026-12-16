@@ -26,14 +26,14 @@ export const initialPreviewGraphXml = `<?xml version="1.0" encoding="UTF-8"?>
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <edge id="intro-practice" type="line" label="" source="intro" target="practice" rotation="0">
+  <edge id="intro-practice" type="line" endArrow="triangle" label="" source="intro" target="practice" rotation="0">
     <status state="available" />
     <geometry startX="195" startY="250" endX="360" endY="250" />
     <background color="#f9a825" />
     <edgeStyle lineWidth="4" isEdgeDash="false" />
   </edge>
 
-  <edge id="practice-exam" type="line" label="" source="practice" target="exam" rotation="0">
+  <edge id="practice-exam" type="line" endArrow="triangle" label="" source="practice" target="exam" rotation="0">
     <status state="locked" />
     <geometry startX="510" startY="250" endX="660" endY="250" />
     <background color="#90a4ae" />
@@ -69,14 +69,14 @@ export const refreshedPreviewGraphXml = `<?xml version="1.0" encoding="UTF-8"?>
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <edge id="intro-practice" type="line" label="" source="intro" target="practice" rotation="0">
+  <edge id="intro-practice" type="line" endArrow="triangle" label="" source="intro" target="practice" rotation="0">
     <status state="earned" />
     <geometry startX="195" startY="250" endX="360" endY="250" />
     <background color="#2e7d32" />
     <edgeStyle lineWidth="4" isEdgeDash="false" />
   </edge>
 
-  <edge id="practice-exam" type="line" label="" source="practice" target="exam" rotation="0">
+  <edge id="practice-exam" type="line" endArrow="triangle" label="" source="practice" target="exam" rotation="0">
     <status state="available" />
     <geometry startX="510" startY="250" endX="660" endY="250" />
     <background color="#f9a825" />
