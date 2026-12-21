@@ -3,7 +3,7 @@
          @click="hideContextMenu" @keydown.esc="!fullscreen && clearFocus()">
         <Teleport v-if="showAnalysisControls || showViewportControls" :to="controlsTarget || 'body'"
                   :disabled="!controlsTarget || fullscreen">
-            <div class="graph-tools" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
+            <div class="graph-tools" @keydown="onViewportKey" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
                 <template v-if="showAnalysisControls">
                     <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
                         <button v-for="mode in modes" :key="mode.id" type="button"
@@ -24,7 +24,12 @@
         </Teleport>
         <div ref="surface" :class="{ 'graph-surface': showViewportControls }"
              :style="showViewportControls && !fullscreen ? { aspectRatio: (width || xmlCanvasWidth) + ' / ' + (height || xmlCanvasHeight) } : undefined">
-            <canvas class="graph" ref="graphCanvas"></canvas>
+            <canvas class="graph" ref="graphCanvas" tabindex="0"
+                    aria-label="Граф достижений. Колесо прокручивает граф, левая кнопка мыши перемещает его. Плюс и минус меняют масштаб, ноль вписывает граф."
+                    :class="{ 'is-panning': panPointer !== null }"
+                    @keydown="onViewportKey" @wheel.prevent="scrollGraph"
+                    @pointerdown="startPan" @pointermove="movePan"
+                    @pointerup="endPan" @pointercancel="endPan" @lostpointercapture="endPan"></canvas>
         </div>
         <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
             <div v-if="tooltip.title || tooltip.rarity" class="graph-tooltip-heading">
@@ -141,7 +146,7 @@
                 xmlCanvasWidth: 800,  // Размер из XML
                 xmlCanvasHeight: 600,  // Размер из XML
                 containerRef: null as HTMLElement | null,
-                isPanning: false,
+                panPointer: null as number | null,
                 lastPanX: 0,
                 lastPanY: 0,
                 listenersAttached: false,
@@ -428,8 +433,59 @@
             zoomAt(x: number, y: number, factor: number): void {
                 if (!this.graph) return;
                 this.tooltip = null;
+                this.graph.hovered = null;
                 this.graph.zoomAt(x, y, factor);
                 this.viewportScale = this.graph.viewportScale;
+            },
+
+            onViewportKey(event: KeyboardEvent): void {
+                if (!this.graph || event.altKey || event.isComposing || event.defaultPrevented) return;
+                const key = event.key;
+                if (!['+', '=', '-', '0'].includes(key)) return;
+                event.preventDefault();
+                if (key === '0') this.fitGraphToCanvas();
+                else this.zoomFromCenter(key === '-' ? 0.8 : 1.25);
+            },
+
+            panGraph(dx: number, dy: number): void {
+                this.tooltip = null;
+                this.hideContextMenu();
+                this.graph.hovered = null;
+                this.graph.panBy(dx, dy);
+            },
+
+            scrollGraph(event: WheelEvent): void {
+                if (!this.graph || !event.deltaY) return;
+                const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.graphCanvas!.height
+                    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+                this.panGraph(0, -event.deltaY * unit);
+            },
+
+            startPan(event: PointerEvent): void {
+                if (!this.graph || event.button !== 0 || this.panPointer !== null || event.pointerType === 'touch') return;
+                this.didPan = false;
+                this.panPointer = event.pointerId;
+                this.lastPanX = event.clientX;
+                this.lastPanY = event.clientY;
+                this.graphCanvas?.setPointerCapture?.(event.pointerId);
+            },
+
+            movePan(event: PointerEvent): void {
+                if (this.panPointer !== event.pointerId) return;
+                const dx = event.clientX - this.lastPanX;
+                const dy = event.clientY - this.lastPanY;
+                if (!this.didPan && Math.hypot(dx, dy) < 4) return;
+                this.didPan = true;
+                this.panGraph(dx, dy);
+                this.lastPanX = event.clientX;
+                this.lastPanY = event.clientY;
+            },
+
+            endPan(event?: PointerEvent): void {
+                if (this.panPointer === null || (event && this.panPointer !== event.pointerId)) return;
+                const pointer = this.panPointer;
+                this.panPointer = null;
+                if (this.graphCanvas?.hasPointerCapture?.(pointer)) this.graphCanvas.releasePointerCapture(pointer);
             },
 
             async toggleFullscreen(): Promise<void> {
@@ -637,7 +693,10 @@
                     const mouseX = event.clientX - rect.left;
                     const mouseY = event.clientY - rect.top;
 
-                    if (this.didPan) return;
+                    if (this.didPan) {
+                        this.didPan = false;
+                        return;
+                    }
                     const clickedItem = this.getObjectAt(mouseX, mouseY);
                     if (this.analysisMode !== 'normal') {
                         const clickedId = clickedItem instanceof Graph.Node ? clickedItem._id : '';
@@ -645,6 +704,9 @@
                         this.refreshEffects();
                         return;
                     }
+                    const ignoreNode = clickedItem instanceof Graph.Node && this.vertexClickMode === 'none';
+                    this.graph.clicked = ignoreNode ? null : clickedItem;
+                    this.graph.requestRedraw();
                     if (clickedItem instanceof Graph.Node) {
                         if (this.vertexClickMode === 'none') return;
                         this.updateClickedLabelState(clickedItem);
@@ -811,7 +873,7 @@
 
             resetInteractiveState(): void {
                 this.focusId = '';
-                this.isPanning = false;
+                this.endPan();
                 this.didPan = false;
                 this.hideContextMenu();
                 this.tooltip = null;
@@ -1048,20 +1110,17 @@
                         ?? ((flags.status ?? defaultFlag)?.trim().toLowerCase() === 'locked' ? 'locked' : undefined);
                     const isLocked = status === "locked";
                     const dialectType = type;
-                    const flag = status === 'earned' && flags.status === 'new'
-                        ? 'new' : status || flags.status || defaultFlag;
+                    const flag = flags.status === 'hidden' || (status === 'earned' && flags.status === 'new')
+                        ? flags.status : status || flags.status || defaultFlag;
 
                     const connectors = this.loadConnectorsForNode(xmlDoc, id);
 
                     const labelInfo = {
-                        text: isLocked ? "" : label,
-                        icon: isLocked ? 'lock' as const : getAchievementIcon(node.getAttribute('icon'))?.id,
-                        color: isLocked
-                            ? '#455a64'
-                            : (labelSettings && labelSettings.getAttribute("color")) || 'black',
-                        font: isLocked
-                            ? '28px Arial'
-                            : (labelSettings && labelSettings.getAttribute("font")) || '16px Arial',
+                        text: label,
+                        icon: getAchievementIcon(node.getAttribute('icon'))?.id ?? (isLocked ? 'lock' as const : undefined),
+                        locked: isLocked,
+                        color: labelSettings?.getAttribute("color") || 'black',
+                        font: labelSettings?.getAttribute("font") || '16px Arial',
                         padding: 10,
                     };
 
@@ -1494,7 +1553,9 @@
 
             getTooltip(item: Graph.Node | Graph.Edge | null): GraphTooltip | null {
                 if (!(item instanceof Graph.Node)) return null;
-                if (item._unlock || item._achievementState === 'locked') return { message: 'Заблокировано' };
+                if (item._unlock || item._achievementState === 'locked') {
+                    return { title: item._label_info?.text, status: 'locked', message: this.getStatusTooltip('locked') };
+                }
                 if (item._achievementState) {
                     return {
                         burstArea: item._awardBurst ? this.graph.awardBurstArea(item) : undefined,
@@ -1536,20 +1597,10 @@
                 this.listenersAttached = true;
 
                 canvas.addEventListener("mousemove", (event) => {
+                    if (this.panPointer !== null) return;
                     const rect = canvas!.getBoundingClientRect();
                     const mouseX = event.clientX - rect.left;
                     const mouseY = event.clientY - rect.top;
-
-                    if (this.isPanning && this.graph) {
-                        this.tooltip = null;
-                        if (event.clientX !== this.lastPanX || event.clientY !== this.lastPanY) this.didPan = true;
-                        this.graph.panBy(
-                            event.clientX - this.lastPanX,
-                            event.clientY - this.lastPanY);
-                        this.lastPanX = event.clientX;
-                        this.lastPanY = event.clientY;
-                        return;
-                    }
 
                     const previousHover = this.graph.hovered;
                     this.graph.hovered = this.getObjectAt(mouseX, mouseY);
@@ -1585,58 +1636,17 @@
                     }
                 });
 
-                canvas.addEventListener("mousedown", (event) => {
-                    const rect = canvas!.getBoundingClientRect();
-                    const mouseX = event.clientX - rect.left;
-                    const mouseY = event.clientY - rect.top;
-
-                    if (event.button !== 0) return;
-                    this.didPan = false;
-                    const previousClick = this.graph.clicked;
-                    const item = this.getObjectAt(mouseX, mouseY);
-                    const ignoreNode = item instanceof Graph.Node && this.vertexClickMode === 'none';
-                    this.graph.clicked = this.analysisMode === 'normal' && !ignoreNode ? item : null;
-
-                    if (!item) {
-                        this.graph.requestRedraw();
-                        this.isPanning = true;
-                        this.lastPanX = event.clientX;
-                        this.lastPanY = event.clientY;
-                        canvas.style.cursor = "grabbing";
-                        this.tooltip = null;
-                        return;
-                    }
-
-                    if (previousClick !== this.graph.clicked) {
-                        this.graph.requestRedraw();
-                    }
-                });
-
-                canvas.addEventListener("mouseup", () => {
-                    this.isPanning = false;
-                    canvas.style.cursor = "default";
-                });
-
                 canvas.addEventListener("mouseleave", () => {
-                    this.isPanning = false;
                     this.graph.hovered = null;
                     this.graph.requestRedraw();
-                    canvas.style.cursor = "default";
                     this.tooltip = null;
                 });
-
-                canvas.addEventListener("wheel", (event) => {
-                    event.preventDefault();
-                    const rect = canvas.getBoundingClientRect();
-                    const mouseX = event.clientX - rect.left;
-                    const mouseY = event.clientY - rect.top;
-                    const factor = event.deltaY < 0 ? 1.1 : 0.9;
-
-                    this.zoomAt(mouseX, mouseY, factor);
-                }, { passive: false });
             }
         },
         watch: {
+            fullscreen() {
+                this.$nextTick(() => this.graphCanvas?.focus({ preventScroll: true }));
+            },
             enableNeighbors(enabled: boolean) {
                 if (!enabled && this.analysisMode === 'neighbors') this.setAnalysisMode('normal');
             },
@@ -1712,6 +1722,17 @@
 <style scoped>
     .graph {
         background: #f5f5f5;
+        cursor: grab;
+        user-select: none;
+    }
+
+    .graph.is-panning {
+        cursor: grabbing;
+    }
+
+    .graph:focus-visible {
+        outline: 2px solid #5b92d2;
+        outline-offset: -2px;
     }
 
     .graph-container {
@@ -1842,6 +1863,7 @@
     .graph-rarity[data-rarity="epic"] { color: #7232a8; background: #f0e2ff; }
     .graph-rarity[data-rarity="legendary"] { color: #914e05; background: #ffedc1; }
 
+    .graph-tooltip .locked { color: #cfd8dc; }
     .graph-tooltip .earned { color: #91e6b2; }
     .graph-tooltip .available { color: #ffda7a; }
     .graph-description { margin-top: 6px; }

@@ -72,14 +72,21 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
 
     private static void SetTooltip(XElement node, AchievementGraphNodeState? state)
     {
-        if (state?.Status is not (AchievementGraphStatus.Available or AchievementGraphStatus.Earned))
+        if (state is null || state.Status == AchievementGraphStatus.Locked)
         {
-            // Скрываем и данные из шаблона, включая вершины, отсутствующие в курсе.
-            foreach (var name in new[] { "label", "info", "description", "condition", "rarity", "icon" })
+            // У отсутствующих в курсе вершин скрываем также название и значок шаблона.
+            if (state is null)
+            {
+                node.Attribute("icon")?.Remove();
+                node.Elements("icon").Remove();
+            }
+            foreach (var name in new[] { "label", "info", "description", "condition", "rarity" })
             {
                 node.Attribute(name)?.Remove();
                 node.Elements(name).Remove();
             }
+            if (!string.IsNullOrWhiteSpace(state?.Title))
+                node.SetAttributeValue("label", state.Title.Trim());
             return;
         }
 
@@ -158,6 +165,9 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         }
 
         statusElement.SetAttributeValue("state", ToXmlValue(status));
+        // Общий шаблон может содержать вершины из других курсов.
+        if (state is null && element.Name.LocalName == "node")
+            statusElement.SetAttributeValue("flag", "hidden");
         var awardId = status == AchievementGraphStatus.Earned ? state?.AwardId : null;
         statusElement.SetAttributeValue("awardId", awardId);
         statusElement.SetAttributeValue("pendingAwardId", state?.IsFirstAnimationShown == false ? awardId : null);

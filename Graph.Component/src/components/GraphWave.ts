@@ -14,7 +14,7 @@ export function completedBranch(source: Node, edges: Edge[]): Node[] {
         return links.get(node)!;
     }
     for (const edge of edges) {
-        if (!edge._source || !edge._target) continue;
+        if (!edge._source || !edge._target || isNodeHiddenStatus(edge._source) || isNodeHiddenStatus(edge._target)) continue;
         const reverse = edge.direction === 'backward';
         const from = reverse ? edge._target : edge._source;
         const to = reverse ? edge._source : edge._target;

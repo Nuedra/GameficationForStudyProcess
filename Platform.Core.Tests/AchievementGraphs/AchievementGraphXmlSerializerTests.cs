@@ -23,14 +23,14 @@ public sealed class AchievementGraphXmlSerializerTests
               <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет" rarity="Секрет" icon="lab-perfect">
                 <description>Секрет</description><condition>Секрет</condition>
               </node>
-              <node id="unknown" info="Секрет" label="Секрет"><rarity>Секрет</rarity></node>
+              <node id="unknown" achievementId="33333333-3333-3333-3333-333333333333" info="Секрет" label="Секрет" icon="lab-start"><rarity>Секрет</rarity></node>
             </graph>
             """,
             [
                 new AchievementGraphNodeState(EarnedAchievementId, AchievementGraphStatus.Earned,
                     "Курс & проект", "Код <теста>", "Сдача в срок", Rarity: AchievementRarity.Epic),
                 new AchievementGraphNodeState(AvailableAchievementId, AchievementGraphStatus.Locked,
-                    "Секрет", "Секрет", "Секрет", Rarity: AchievementRarity.Legendary)
+                    "Защита проекта", "Секрет", "Секрет", Rarity: AchievementRarity.Legendary)
             ]);
 
         var node = XDocument.Parse(xml).Root!.Elements("node").First();
@@ -39,7 +39,13 @@ public sealed class AchievementGraphXmlSerializerTests
         Assert.Equal("Сдача в срок", node.Element("condition")?.Value);
         Assert.Equal("epic", node.Attribute("rarity")?.Value);
         Assert.Equal("lab-good", node.Attribute("icon")?.Value);
-        Assert.DoesNotContain("lab-perfect", xml);
+        var locked = node.ElementsAfterSelf("node").First();
+        Assert.Equal("Защита проекта", locked.Attribute("label")?.Value);
+        Assert.Equal("lab-perfect", locked.Attribute("icon")?.Value);
+        Assert.Null(locked.Element("status")?.Attribute("flag"));
+        var outsideCourse = locked.ElementsAfterSelf("node").Single();
+        Assert.Equal("hidden", outsideCourse.Element("status")?.Attribute("flag")?.Value);
+        Assert.DoesNotContain("lab-start", xml);
         Assert.DoesNotContain("legendary", xml);
         Assert.DoesNotContain("Секрет", xml);
     }

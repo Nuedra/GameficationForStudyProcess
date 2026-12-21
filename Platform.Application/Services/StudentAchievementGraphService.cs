@@ -206,12 +206,12 @@ public sealed class StudentAchievementGraphService(
             var templateId = ResolveTemplateAchievementId(achievement);
             var status = ResolveStatus(id, earnedIds, dependenciesByTarget);
             if (status == AchievementGraphStatus.Locked)
-                return new AchievementGraphNodeState(templateId, status);
+                return new AchievementGraphNodeState(templateId, status, achievement.Title);
 
             var condition = DescribeCriterion(achievement);
             if (dependenciesByTarget.TryGetValue(id, out var prerequisites))
             {
-                // Достаточно одного предшественника. Не раскрываем названия закрытых веток.
+                // Достаточно одного полученного предшественника.
                 var fulfilled = prerequisites.Where(earnedIds.Contains)
                     .Select(source => titles[source]).OrderBy(title => title).FirstOrDefault();
                 if (fulfilled != null)

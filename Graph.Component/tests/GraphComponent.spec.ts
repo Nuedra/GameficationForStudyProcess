@@ -68,15 +68,53 @@ describe('GraphComponent', () => {
         wrapper.unmount();
     });
 
-    it('keeps hidden icons private and falls back to the title for an unknown key', async () => {
+    it('draws the locked icon with its padlock and keeps the title in the tooltip only', async () => {
         mockIcons();
         const xml = achievementGraphXml.replace('label="Старт"', 'label="Старт" icon="unknown"')
             .replace('label="Экзамен"', 'label="Экзамен" icon="test-good"');
         const wrapper = await mountGraph(xml);
         const vm = wrapper.vm as any;
-        expect(vm.graph.getNode('locked-node')._label_info.icon).toBe('lock');
-        expect(vm.exportToXml()).not.toContain('test-good');
+        expect(vm.graph.getNode('locked-node')._label_info).toMatchObject({ icon: 'test-good', locked: true });
+        expect(vm.exportToXml()).toContain('test-good');
+        const calls = getLatestCanvasContext().calls;
+        expect(calls).toContainEqual({ name: 'stroke',
+            args: [expect.objectContaining({ data: getAchievementIcon('test-good')!.layers[0][1] })] });
+        expect(calls).toContainEqual({ name: 'strokeRect', args: [-12, 2, 24, 16] });
+        expect(calls.some(c => c.name === 'fillText' && c.args[0] === 'Экзамен')).toBe(false);
         expect(getLatestCanvasContext().calls.some(c => c.name === 'fillText' && c.args[0] === 'Старт')).toBe(true);
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 272, clientY: 130 });
+        expect(wrapper.get('[role="tooltip"] strong').text()).toBe('Экзамен');
+        expect(wrapper.get('[role="tooltip"] span').text()).toBe('Заблокировано');
+        wrapper.unmount();
+    });
+
+    it('excludes template nodes outside the course and shows the name of the real locked award', async () => {
+        mockIcons();
+        const xml = achievementGraphXml.replace('label="Экзамен"', 'label="Экзамен" icon="test-good"')
+            .replace('</graph>', `
+                <node id="unused" type="circle"><geometry x="3000" y="2000" radius="50"/>
+                    <status state="locked" flag="hidden"/></node>
+                <edge id="unused-edge" type="line" source="locked-node" target="unused"><geometry/></edge>
+            </graph>`);
+        const wrapper = await mountGraph(xml, { showViewportControls: true, vertexClickMode: 'none' });
+        const vm = wrapper.vm as any;
+        expect(vm.graph.isItemHidden(vm.graph.getNode('unused'))).toBe(true);
+        expect(vm.graph.isItemHidden(vm.graph.getEdge('unused-edge'))).toBe(true);
+        expect(vm.graph.viewportScale).toBe(1);
+        const point = vm.graph.awardBurstArea(vm.graph.getNode('locked-node'));
+        await wrapper.get('canvas').trigger('mousemove', { clientX: point.x, clientY: point.y });
+        const tooltip = wrapper.get('[role="tooltip"]');
+        expect(tooltip.get('strong').text()).toBe('Экзамен');
+        expect(tooltip.get('span').text()).toBe('Заблокировано');
+        wrapper.unmount();
+    });
+
+    it('falls back to a lone padlock for an unnamed node with an unknown icon', async () => {
+        mockIcons();
+        const wrapper = await mountGraph(achievementGraphXml.replace('label="Экзамен"', 'icon="unknown"'));
+        const calls = getLatestCanvasContext().calls;
+        expect(calls).toContainEqual({ name: 'strokeRect', args: [-12, 2, 24, 16] });
+        expect(calls.some(c => c.name === 'stroke' && c.args[0] instanceof Path2D)).toBe(false);
         await wrapper.get('canvas').trigger('mousemove', { clientX: 272, clientY: 130 });
         expect(wrapper.get('[role="tooltip"]').text()).toBe('Заблокировано');
         wrapper.unmount();
@@ -118,7 +156,7 @@ describe('GraphComponent', () => {
         expect(lockedNode._color).toBe('#cfd8dc');
         expect(lockedNode._info).toBe('Заблокировано');
         expect(lockedNode._label_info).toMatchObject({
-            text: '',
+            text: 'Экзамен',
             icon: 'lock'
         });
 
@@ -132,7 +170,7 @@ describe('GraphComponent', () => {
         expect(lockedEdge._target?._id).toBe('earned-node');
     });
 
-    it.each(['earned', 'available'])('shows %s details but only one word for a locked node', async state => {
+    it.each(['earned', 'available'])('shows %s details but only the name and status for a locked node', async state => {
         const xml = achievementGraphXml
             .replace('<status state="earned" />', '<status state="' + state + '"/>' +
                 '<description>Код &lt;теста&gt;</description><condition>Сдача в срок</condition>')
@@ -154,7 +192,8 @@ describe('GraphComponent', () => {
         expect(card.text().includes('Как получить')).toBe(state === 'available');
         expect(card.text().includes('Сдача в срок')).toBe(state === 'available');
         await canvas.trigger('mousemove', { clientX: 272, clientY: 130 });
-        expect(wrapper.get(tooltip).text()).toBe('Заблокировано');
+        expect(wrapper.get(tooltip).text()).toBe('ЭкзаменЗаблокировано');
+        expect(wrapper.find('.graph-rarity').exists()).toBe(false);
         await canvas.trigger('mouseleave');
         expect(wrapper.find(tooltip).exists()).toBe(false);
         wrapper.unmount();
@@ -233,7 +272,7 @@ describe('GraphComponent', () => {
         expect(vm.graph._offsetY).toBeCloseTo(50);
     });
 
-    it('zooms around the center, follows the wheel and fits the entire graph', async () => {
+    it('zooms around the center with buttons and fits the entire graph', async () => {
         const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
         const graph = (wrapper.vm as any).graph;
         const center = graph.screenToGraph(210, 130);
@@ -243,9 +282,6 @@ describe('GraphComponent', () => {
         expect(graph.screenToGraph(210, 130)).toEqual(center);
         await wrapper.get('[aria-label="Уменьшить"]').trigger('click');
         expect(wrapper.get('.scale').text()).toBe('100%');
-        wrapper.get('canvas').element.dispatchEvent(new WheelEvent('wheel', { clientX: 127, clientY: 130, deltaY: -10 }));
-        await nextTick();
-        expect(wrapper.get('.scale').text()).toBe('110%');
         for (let i = 0; i < 8; i++) await zoomIn.trigger('click');
         expect(zoomIn.attributes('disabled')).toBeDefined();
         graph.panBy(60, 10);
@@ -410,44 +446,88 @@ describe('GraphComponent', () => {
         expect(findById(vm.getEdges(), 'available-edge')._color).toBe('#2e7d32');
     });
 
-    it('supports zooming and panning without breaking hit testing', async () => {
-        const wrapper = await mountGraph();
+    it('scrolls only the graph vertically in wheel units without changing scale or retaining hover', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
         const vm = wrapper.vm as any;
-        const canvas = wrapper.find('canvas').element as HTMLCanvasElement;
-        const context = getLatestCanvasContext();
+        const canvas = wrapper.get('canvas');
+        await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        const wheel = new WheelEvent('wheel', { deltaX: 12, deltaY: 32, cancelable: true });
+        canvas.element.dispatchEvent(wheel);
+        await nextTick();
+        expect(wheel.defaultPrevented).toBe(true);
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+        expect(vm.graph.hovered).toBeNull();
+        expect(vm.graph._offsetX).toBe(47);
+        expect(vm.graph._offsetY).toBe(18);
+        expect(vm.getObjectAt(127, 98)?._id).toBe('earned-node');
+        canvas.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -2, deltaMode: WheelEvent.DOM_DELTA_LINE }));
+        expect(vm.graph._offsetY).toBe(50);
+        canvas.element.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE }));
+        expect(vm.graph._offsetY + 105).toBe(48);
+        expect(wrapper.get('.scale').text()).toBe('100%');
+        wrapper.unmount();
+    });
 
-        canvas.dispatchEvent(new WheelEvent('wheel', {
-            clientX: 100,
-            clientY: 80,
-            deltaY: -1,
-            bubbles: true,
-            cancelable: true
-        }));
-        runAnimationFrames();
+    it('zooms and fits with keys on the canvas or toolbar only', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
+        const graph = (wrapper.vm as any).graph;
+        const canvas = wrapper.get('canvas');
+        const center = graph.screenToGraph(210, 130);
+        const zoom = new KeyboardEvent('keydown', { key: '=', metaKey: true, cancelable: true });
+        canvas.element.dispatchEvent(zoom);
+        await nextTick();
+        expect(zoom.defaultPrevented).toBe(true);
+        expect(wrapper.get('.scale').text()).toBe('125%');
+        expect(graph.screenToGraph(210, 130)).toEqual(center);
+        await wrapper.get('[aria-label="Уменьшить"]').trigger('keydown', { key: '-', ctrlKey: true });
+        expect(wrapper.get('.scale').text()).toBe('100%');
+        await canvas.trigger('keydown', { key: '+' });
+        expect(graph.viewportScale).toBe(1.25);
+        graph.panBy(20, -40);
+        await canvas.trigger('keydown', { key: '0' });
+        expect(graph.screenToGraph(210, 130)).toEqual(center);
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+        expect(graph.viewportScale).toBe(1);
+        wrapper.unmount();
+    });
 
-        expect(context.calls).toContainEqual({
-            name: 'setTransform',
-            args: [1.1, 0, 0, 1.1, 41.699999999999996, 47]
-        });
-        expect(vm.getObjectAt(130, 135)?._id).toBe('earned-node');
+    it.each([10, 127, 180])('drags from x=%i without changing reachability, then accepts a click', async clientX => {
+        const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true, enableNeighbors: false });
+        const vm = wrapper.vm as any;
+        const canvas = wrapper.get('canvas');
+        await wrapper.findAll('.graph-modes button')[1].trigger('click');
+        await canvas.trigger('click', { clientX: 127, clientY: 130 });
+        const start = { clientX, clientY: 130, pointerId: 7, button: 0 };
+        const end = { ...start, clientX: clientX + 35, clientY: 94 };
+        canvas.element.dispatchEvent(new PointerEvent('pointerdown', start));
+        canvas.element.dispatchEvent(new PointerEvent('pointermove', end));
+        canvas.element.dispatchEvent(new PointerEvent('pointerup', end));
+        await canvas.trigger('click', end);
+        expect(vm.getObjectAt(162, 94)?._id).toBe('earned-node');
+        expect(vm.graph._offsetX).toBe(82);
+        expect(vm.graph._offsetY).toBe(14);
+        expect(vm.focusId).toBe('earned-node');
+        const point = { ...start, clientX: 162, clientY: 94 };
+        canvas.element.dispatchEvent(new PointerEvent('pointerdown', point));
+        canvas.element.dispatchEvent(new PointerEvent('pointermove', { ...point, clientX: 164 }));
+        canvas.element.dispatchEvent(new PointerEvent('pointerup', point));
+        await canvas.trigger('click', point);
+        expect(vm.focusId).toBe('');
+        expect(vm.graph._offsetX).toBe(82);
+        wrapper.unmount();
+    });
 
-        canvas.dispatchEvent(new MouseEvent('mousedown', {
-            clientX: 10,
-            clientY: 10,
-            button: 0,
-            bubbles: true
-        }));
-        canvas.dispatchEvent(new MouseEvent('mousemove', {
-            clientX: 30,
-            clientY: 45,
-            bubbles: true
-        }));
-        runAnimationFrames();
-
-        expect(context.calls).toContainEqual({
-            name: 'setTransform',
-            args: [1.1, 0, 0, 1.1, 61.699999999999996, 82]
-        });
+    it('stops moving after capture loss and ignores right button drags', async () => {
+        const wrapper = await mountGraph();
+        const canvas = wrapper.get('canvas');
+        const point = { pointerId: 1, clientX: 10, clientY: 10 };
+        canvas.element.dispatchEvent(new PointerEvent('pointerdown', { ...point, button: 0 }));
+        canvas.element.dispatchEvent(new PointerEvent('lostpointercapture', point));
+        canvas.element.dispatchEvent(new PointerEvent('pointermove', { ...point, clientX: 90 }));
+        canvas.element.dispatchEvent(new PointerEvent('pointerdown', { ...point, button: 2 }));
+        canvas.element.dispatchEvent(new PointerEvent('pointermove', { ...point, clientX: 100 }));
+        expect((wrapper.vm as any).graph._offsetX).toBe(47);
+        wrapper.unmount();
     });
 
     it('clears graph data through public API', async () => {
@@ -565,11 +645,13 @@ describe('GraphComponent', () => {
 
         expect(target._achievementState).toBe('available');
         await hover(272);
-        expect(wrapper.get('[role="tooltip"]').text()).toBe('Заблокировано');
+        expect(wrapper.get('[role="tooltip"] strong').text()).toBe('Экзамен');
+        expect(wrapper.get('[role="tooltip"] span').text()).toBe('Заблокировано');
         await hover(127);
         frame(1700);
         const iconDrawn = () => calls.some(c => c.name === 'stroke' && c.args[0] instanceof Path2D);
-        expect(iconDrawn()).toBe(false);
+        expect(iconDrawn()).toBe(true);
+        expect(calls).toContainEqual({ name: 'strokeRect', args: [-12, 2, 24, 16] });
         expect(target._unlock.travel).toBe(0);
         expect(calls.some(c => c.name === 'fillText' && c.args[0] === 'Экзамен')).toBe(false);
         await hover(272);
@@ -585,7 +667,8 @@ describe('GraphComponent', () => {
         expect(target._unlock).toBeUndefined();
         expect(target._color).toBe('#ffd54f');
         expect(iconDrawn()).toBe(true);
-        expect(wrapper.get('[role="tooltip"]').text()).toContain('Экзамен');
+        expect(calls).not.toContainEqual({ name: 'strokeRect', args: [-12, 2, 24, 16] });
+        expect(wrapper.get('[role="tooltip"] span').text()).toBe('Достижение доступно для получения');
         await hover(127);
         expect(target._unlock).toBeUndefined();
         expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
@@ -785,7 +868,7 @@ describe('GraphComponent', () => {
         expect(effect('regular')).toEqual({ dim: true });
         frame(1100);
         expect(effect('master').color).toBe('#239458');
-        expect(graph.getNode('master')._label_info.icon).toBe('lock');
+        expect(graph.getNode('master')._label_info).toMatchObject({ icon: 'lab-master', locked: true });
         expect(effect('end')).toEqual({ dim: true });
         await select();
         frame(1200);
@@ -880,8 +963,8 @@ describe('GraphComponent', () => {
         const canvas = wrapper.get('canvas');
         const point = { clientX: 127, clientY: 130 };
         const clickNode = async () => {
-            await canvas.trigger('mousedown', { ...point, button: 0 });
-            await canvas.trigger('mouseup', point);
+            canvas.element.dispatchEvent(new PointerEvent('pointerdown', { ...point, button: 0, pointerId: 1 }));
+            canvas.element.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerId: 1 }));
             await canvas.trigger('click', point);
         };
 

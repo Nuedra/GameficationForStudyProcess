@@ -1,17 +1,17 @@
 <template>
     <div class="viewport-controls" role="group" aria-label="Масштаб и размер графа">
         <div class="zoom-controls">
-            <button type="button" aria-label="Уменьшить" title="Уменьшить"
+            <button type="button" aria-label="Уменьшить" title="Уменьшить (−)"
                     :disabled="scale <= minScale" @click="$emit('zoom', 0.8)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
             </button>
             <span class="scale" aria-label="Масштаб">{{ Math.round(scale * 100) }}%</span>
-            <button type="button" aria-label="Увеличить" title="Увеличить"
+            <button type="button" aria-label="Увеличить" title="Увеличить (+)"
                     :disabled="scale >= maxScale" @click="$emit('zoom', 1.25)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
             </button>
         </div>
-        <button type="button" aria-label="Вписать граф" title="Вписать граф" @click="$emit('fit')">
+        <button type="button" aria-label="Вписать граф" title="Вписать граф (0)" @click="$emit('fit')">
             <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4"/>
                 <rect x="7" y="8" width="10" height="8" rx="1"/>

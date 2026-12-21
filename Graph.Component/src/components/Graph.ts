@@ -148,6 +148,7 @@ export interface ILabel {
     //id: string
     text: string
     icon?: 'lock' | AchievementIconId
+    locked?: boolean
     iconHeight?: number
     startX?: number
     startY?: number
@@ -482,7 +483,20 @@ export class Graph {
     panBy(deltaX: number, deltaY: number): void {
         this._offsetX += deltaX;
         this._offsetY += deltaY;
+        this.keepGraphInView();
         this.requestRedraw();
+    }
+
+    private keepGraphInView(): void {
+        const bounds = this.getNodesBounds();
+        if (!bounds || !this._canvas) return;
+        // Оставляем у края часть дерева, за которую можно потянуть обратно.
+        const limit = (offset: number, min: number, max: number, size: number) => {
+            const inset = Math.min(48, size / 2);
+            return Math.max(inset - max * this._scale, Math.min(offset, size - inset - min * this._scale));
+        };
+        this._offsetX = limit(this._offsetX, bounds.minX, bounds.maxX, this._canvas.width);
+        this._offsetY = limit(this._offsetY, bounds.minY, bounds.maxY, this._canvas.height);
     }
 
     zoomAt(screenX: number, screenY: number, factor: number): void {
@@ -493,6 +507,7 @@ export class Graph {
         this._scale = nextScale;
         this._offsetX = screenX - graphX * this._scale;
         this._offsetY = screenY - graphY * this._scale;
+        this.keepGraphInView();
         this.requestRedraw();
     }
 
@@ -835,9 +850,11 @@ export class Graph {
             ctx.lineWidth = 3 / this._scale;
             ctx.stroke();
         }
-        ctx.globalAlpha *= 1 - reveal;
-        ctx.translate(0, -18 * reveal);
-        Label.drawLockIcon(ctx, Math.min(1, opening * 3));
+        if (label) {
+            label.drawLocked(ctx, opening, reveal);
+        } else {
+            Label.drawLockIcon(ctx, Math.min(1, opening * 3));
+        }
         ctx.restore();
         if (reveal > 0 && label) {
             ctx.globalAlpha *= reveal;
@@ -5328,6 +5345,8 @@ export class Label {
     _text: string
     _icon?: ILabel['icon']
     private achievementIcon?: AchievementIconLabel;
+    private readonly locked: boolean;
+    private readonly iconHeight?: number;
     _startX: number
     _startY: number
     _endX: number
@@ -5345,6 +5364,8 @@ export class Label {
     constructor(label: ILabel) {
         this._text = label.text
         this._icon = label.icon
+        this.locked = Boolean(label.locked || label.icon === 'lock');
+        this.iconHeight = label.iconHeight;
         const icon = getAchievementIcon(label.icon);
         if (icon) this.achievementIcon = new AchievementIconLabel(icon, label.iconHeight);
         if (typeof label.startX !== 'undefined') {
@@ -5420,8 +5441,8 @@ export class Label {
 
         ctx.textBaseline = 'middle';
 
-        if (this._icon === 'lock') {
-            Label.drawLockIcon(ctx);
+        if (this.locked) {
+            this.drawLocked(ctx);
             ctx.restore();
             return;
         }
@@ -5471,6 +5492,32 @@ export class Label {
         });
 
         //ctx.fillText(this._text, 0, 0);
+        ctx.restore();
+    }
+
+    // Одинаковая компоновка до начала и во время анимации снятия замка.
+    drawLocked(ctx: CanvasRenderingContext2D, opening = 0, reveal = 0): void {
+        const width = Math.hypot(this._endX - this._startX, this._endY - this._startY);
+        const size = Math.min(width, this.iconHeight ?? width);
+        ctx.save();
+        ctx.globalAlpha *= 1 - reveal;
+        if (this.achievementIcon && size > 0 && typeof Path2D !== 'undefined') {
+            ctx.save();
+            ctx.translate(-size * .055, -size * .055);
+            this.achievementIcon.draw(ctx, '', size);
+            ctx.restore();
+
+            // Контрастная подложка сохраняет читаемость замка при отдалении.
+            ctx.translate(size * .225, size * .225);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * .176, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.scale(size / 108, size / 108);
+            ctx.translate(0, -5);
+        }
+        ctx.translate(0, -18 * reveal);
+        Label.drawLockIcon(ctx, Math.min(1, opening * 3));
         ctx.restore();
     }
 
