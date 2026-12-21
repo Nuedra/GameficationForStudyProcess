@@ -75,7 +75,7 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         if (state?.Status is not (AchievementGraphStatus.Available or AchievementGraphStatus.Earned))
         {
             // Скрываем и данные из шаблона, включая вершины, отсутствующие в курсе.
-            foreach (var name in new[] { "label", "info", "description", "condition", "rarity" })
+            foreach (var name in new[] { "label", "info", "description", "condition", "rarity", "icon" })
             {
                 node.Attribute(name)?.Remove();
                 node.Elements(name).Remove();

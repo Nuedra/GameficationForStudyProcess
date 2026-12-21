@@ -34,7 +34,7 @@
             </div>
             <span :class="tooltip.status">{{ tooltip.message }}</span>
             <div v-if="tooltip.description" class="graph-description">{{ tooltip.description }}</div>
-            <div v-if="tooltip.condition" class="graph-condition">
+            <div v-if="tooltip.status === 'available' && tooltip.condition" class="graph-condition">
                 <strong>Как получить</strong>
                 {{ tooltip.condition }}
             </div>
@@ -52,6 +52,7 @@
 <script lang="ts">
     import { defineComponent, markRaw, ref, PropType } from 'vue';
     import * as Graph from './Graph';
+    import { getAchievementIcon } from './achievementIcons';
     import { AwardBurst, type EffectCenter } from './GraphEffects';
     import GraphViewportControls from './GraphViewportControls.vue';
     import * as Dialect from './Dialect';
@@ -244,7 +245,7 @@
                 const effects = focus && this.analysisMode === 'neighbors'
                     ? automaton.highlight(focus)
                     : automaton.compute(this.neighborhoodDialect);
-                if (focus && this.analysisMode === 'normal') {
+                if (focus?._pendingAwardId && this.analysisMode === 'normal') {
                     effects.set(focus._id, { color: '#155bc4', depth: 0 });
                 }
                 this.graph.setNeighborhoodEffects(effects);
@@ -1052,7 +1053,7 @@
 
                     const labelInfo = {
                         text: isLocked ? "" : label,
-                        icon: isLocked ? 'lock' as const : undefined,
+                        icon: isLocked ? 'lock' as const : getAchievementIcon(node.getAttribute('icon'))?.id,
                         color: isLocked
                             ? '#455a64'
                             : (labelSettings && labelSettings.getAttribute("color")) || 'black',
@@ -1480,7 +1481,9 @@
             },
 
             nodeToXml(node: any): string {
-                return `<node id="${node.id}" type="${node.type}" label="${node.label_info?.text || ''}" />`;
+                const icon = getAchievementIcon(node.label_info?.icon);
+                const iconAttribute = icon ? ` icon="${icon.id}"` : '';
+                return `<node id="${node.id}" type="${node.type}" label="${node.label_info?.text || ''}"${iconAttribute} />`;
             },
 
             edgeToXml(edge: any): string {
@@ -1561,6 +1564,9 @@
                             this.viewedAwards.add(hovered._pendingAwardId);
                             this.$emit('award-viewed', hovered._pendingAwardId);
                             hovered._pendingAwardId = undefined;
+                            if (this.analysisMode === 'normal' && this.focusId === hovered._id) {
+                                this.refreshNeighborhoodEffects();
+                            }
                         }
                         this.graph.requestRedraw();
                     }

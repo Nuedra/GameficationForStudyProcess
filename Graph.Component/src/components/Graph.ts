@@ -3,6 +3,8 @@
     applyNodeStatusCanvasStyle, applyNodeNeighborhoodCanvasStyle,
     drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawUnlockPulse
 } from './GraphEffects';
+import { getAchievementIcon, type AchievementIconId } from './achievementIcons';
+import { AchievementIconLabel } from './achievementIconLabel';
 
 export { configureNodeStatus, normalizeAchievementFlag, isNodeHiddenStatus } from './GraphEffects';
 export type { AchievementFlag, NeighborhoodRenderEffect } from './GraphEffects';
@@ -144,7 +146,8 @@ export interface ILine extends IShape {
 export interface ILabel {
     //id: string
     text: string
-    icon?: 'lock'
+    icon?: 'lock' | AchievementIconId
+    iconHeight?: number
     startX?: number
     startY?: number
     endX?: number
@@ -1549,6 +1552,7 @@ export class Rectangle extends Node implements IRectangle  {
                 this._label_info.endY = this._y + this._height / 2
             }
 
+            if (this._label_info.icon) this._label_info.iconHeight = this._height;
             this._label = new Label(this._label_info)
         }
 
@@ -5279,7 +5283,8 @@ export class CrowFootArrowHead extends ArrowHead {
 //implements ILabel
 export class Label {
     _text: string
-    _icon?: 'lock'
+    _icon?: ILabel['icon']
+    private achievementIcon?: AchievementIconLabel;
     _startX: number
     _startY: number
     _endX: number
@@ -5297,6 +5302,8 @@ export class Label {
     constructor(label: ILabel) {
         this._text = label.text
         this._icon = label.icon
+        const icon = getAchievementIcon(label.icon);
+        if (icon) this.achievementIcon = new AchievementIconLabel(icon, label.iconHeight);
         if (typeof label.startX !== 'undefined') {
             this._startX = label.startX
         } else throw Error('Invalid data');
@@ -5372,6 +5379,11 @@ export class Label {
 
         if (this._icon === 'lock') {
             Label.drawLockIcon(ctx);
+            ctx.restore();
+            return;
+        }
+        if (this.achievementIcon && typeof Path2D !== 'undefined') {
+            this.achievementIcon.draw(ctx, this._text, length);
             ctx.restore();
             return;
         }

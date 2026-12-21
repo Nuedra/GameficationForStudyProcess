@@ -34,25 +34,25 @@
     <!-- ============================================================ -->
 
     <!-- Прогрессия (центральный путь) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-1" AchivementId="00000000-0000-0000-0000-000000000001" type="circle" label="Подмастерье" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-1" AchivementId="00000000-0000-0000-0000-000000000001" icon="lab-start" type="circle" label="Подмастерье" rotation="0">
         <geometry x="3500" y="1970" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-2" AchivementId="00000000-0000-0000-0000-000000000002" type="circle" label="Первый коммит" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-2" AchivementId="00000000-0000-0000-0000-000000000002" icon="lab-code" type="circle" label="Первый коммит" rotation="0">
         <geometry x="3500" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-3" AchivementId="00000000-0000-0000-0000-000000000003" type="circle" label="Полпути пройдено!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-3" AchivementId="00000000-0000-0000-0000-000000000003" icon="lab-progress" type="circle" label="Полпути пройдено!" rotation="0">
         <geometry x="3500" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-4" AchivementId="00000000-0000-0000-0000-000000000004" type="circle" label="Лабораторный
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-4" AchivementId="00000000-0000-0000-0000-000000000004" icon="lab-master" type="circle" label="Лабораторный
 ветеран" rotation="0">
         <geometry x="3500" y="1460" radius="50" border="true"/>
         <status state="locked"/>
@@ -61,19 +61,19 @@
     </node>
 
     <!-- Посещаемость лекций -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-5" AchivementId="00000000-0000-0000-0000-000000000005" type="circle" label="Первое появление" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-5" AchivementId="00000000-0000-0000-0000-000000000005" icon="attendance-first" type="circle" label="Первое появление" rotation="0">
         <geometry x="3700" y="1970" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-6" AchivementId="00000000-0000-0000-0000-000000000006" type="circle" label="Уверенный слушатель" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-6" AchivementId="00000000-0000-0000-0000-000000000006" icon="attendance-regular" type="circle" label="Уверенный слушатель" rotation="0">
         <geometry x="3700" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-7" AchivementId="00000000-0000-0000-0000-000000000007" type="circle" label="Образцовый студент" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-7" AchivementId="00000000-0000-0000-0000-000000000007" icon="attendance-perfect" type="circle" label="Образцовый студент" rotation="0">
         <geometry x="3700" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
@@ -81,19 +81,19 @@
     </node>
 
     <!-- Сем.3 — онбординг -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-48" AchivementId="00000000-0000-0000-0000-000000000048" type="circle" label="Азбука теории" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-48" AchivementId="00000000-0000-0000-0000-000000000048" icon="test-first" type="circle" label="Азбука теории" rotation="0">
         <geometry x="900" y="1970" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-49" AchivementId="00000000-0000-0000-0000-000000000049" type="circle" label="Первый опыт" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-49" AchivementId="00000000-0000-0000-0000-000000000049" icon="activity-answer" type="circle" label="Первый опыт" rotation="0">
         <geometry x="900" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-50" AchivementId="00000000-0000-0000-0000-000000000050" type="circle" label="Полпути пройдено!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-50" AchivementId="00000000-0000-0000-0000-000000000050" icon="test-series" type="circle" label="Полпути пройдено!" rotation="0">
         <geometry x="900" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
@@ -101,25 +101,25 @@
     </node>
 
     <!-- АИСД (массивы/списки/Sequence) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-8" AchivementId="00000000-0000-0000-0000-000000000008" type="circle" label="О, массив!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-8" AchivementId="00000000-0000-0000-0000-000000000008" icon="lab-array" type="circle" label="О, массив!" rotation="0">
         <geometry x="2500" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-9" AchivementId="00000000-0000-0000-0000-000000000009" type="circle" label="Лист, покажись" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-9" AchivementId="00000000-0000-0000-0000-000000000009" icon="lab-list" type="circle" label="Лист, покажись" rotation="0">
         <geometry x="2500" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-10" AchivementId="00000000-0000-0000-0000-000000000010" type="circle" label="Секвенсор" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-10" AchivementId="00000000-0000-0000-0000-000000000010" icon="lab-code" type="circle" label="Секвенсор" rotation="0">
         <geometry x="2500" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-11" AchivementId="00000000-0000-0000-0000-000000000011" type="circle" label="Сегментатор-3000" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-11" AchivementId="00000000-0000-0000-0000-000000000011" icon="lab-array" type="circle" label="Сегментатор-3000" rotation="0">
         <geometry x="2500" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
@@ -127,25 +127,25 @@
     </node>
 
     <!-- АИСД (структуры на базе Sequence) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-12" AchivementId="00000000-0000-0000-0000-000000000012" type="circle" label="Подвинься!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-12" AchivementId="00000000-0000-0000-0000-000000000012" icon="lab-list" type="circle" label="Подвинься!" rotation="0">
         <geometry x="2300" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-13" AchivementId="00000000-0000-0000-0000-000000000013" type="circle" label="Дайте приоритет!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-13" AchivementId="00000000-0000-0000-0000-000000000013" icon="lab-algorithm" type="circle" label="Дайте приоритет!" rotation="0">
         <geometry x="2300" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-14" AchivementId="00000000-0000-0000-0000-000000000014" type="circle" label="Деконструктор" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-14" AchivementId="00000000-0000-0000-0000-000000000014" icon="lab-list" type="circle" label="Деконструктор" rotation="0">
         <geometry x="2300" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-15" AchivementId="00000000-0000-0000-0000-000000000015" type="circle" label="СегменДек" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-15" AchivementId="00000000-0000-0000-0000-000000000015" icon="lab-array" type="circle" label="СегменДек" rotation="0">
         <geometry x="2300" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
@@ -153,25 +153,25 @@
     </node>
 
     <!-- Семантика (mutable/immutable, алгебра) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-16" AchivementId="00000000-0000-0000-0000-000000000016" type="circle" label="Чистый разум" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-16" AchivementId="00000000-0000-0000-0000-000000000016" icon="activity-idea" type="circle" label="Чистый разум" rotation="0">
         <geometry x="2100" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-17" AchivementId="00000000-0000-0000-0000-000000000017" type="circle" label="Двуликий Янус" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-17" AchivementId="00000000-0000-0000-0000-000000000017" icon="lab-code" type="circle" label="Двуликий Янус" rotation="0">
         <geometry x="2100" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-18" AchivementId="00000000-0000-0000-0000-000000000018" type="circle" label="Алгебраист" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-18" AchivementId="00000000-0000-0000-0000-000000000018" icon="lab-array" type="circle" label="Алгебраист" rotation="0">
         <geometry x="2100" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-19" AchivementId="00000000-0000-0000-0000-000000000019" type="circle" label="Магистр порядка" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-19" AchivementId="00000000-0000-0000-0000-000000000019" icon="lab-algorithm" type="circle" label="Магистр порядка" rotation="0">
         <geometry x="2100" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
@@ -179,25 +179,25 @@
     </node>
 
     <!-- Метатеория (шаблоны, операторы, zip) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-20" AchivementId="00000000-0000-0000-0000-000000000020" type="circle" label="Перегруженный" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-20" AchivementId="00000000-0000-0000-0000-000000000020" icon="lab-code" type="circle" label="Перегруженный" rotation="0">
         <geometry x="1900" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-21" AchivementId="00000000-0000-0000-0000-000000000021" type="circle" label="Генеральный шаблон" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-21" AchivementId="00000000-0000-0000-0000-000000000021" icon="lab-memory" type="circle" label="Генеральный шаблон" rotation="0">
         <geometry x="1900" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-22" AchivementId="00000000-0000-0000-0000-000000000022" type="circle" label="Сцепщик" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-22" AchivementId="00000000-0000-0000-0000-000000000022" icon="lab-list" type="circle" label="Сцепщик" rotation="0">
         <geometry x="1900" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-23" AchivementId="00000000-0000-0000-0000-000000000023" type="circle" label="Расщепитель" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-23" AchivementId="00000000-0000-0000-0000-000000000023" icon="lab-array" type="circle" label="Расщепитель" rotation="0">
         <geometry x="1900" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
@@ -205,25 +205,25 @@
     </node>
 
     <!-- Метатеория (map-reduce и where) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-24" AchivementId="00000000-0000-0000-0000-000000000024" type="circle" label="Инвертни это!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-24" AchivementId="00000000-0000-0000-0000-000000000024" icon="lab-list" type="circle" label="Инвертни это!" rotation="0">
         <geometry x="1700" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-25" AchivementId="00000000-0000-0000-0000-000000000025" type="circle" label="MapReduce: давай заново" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-25" AchivementId="00000000-0000-0000-0000-000000000025" icon="lab-algorithm" type="circle" label="MapReduce: давай заново" rotation="0">
         <geometry x="1700" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-26" AchivementId="00000000-0000-0000-0000-000000000026" type="circle" label="Просеял — победил" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-26" AchivementId="00000000-0000-0000-0000-000000000026" icon="lab-good" type="circle" label="Просеял — победил" rotation="0">
         <geometry x="1700" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-27" AchivementId="00000000-0000-0000-0000-000000000027" type="circle" label="Фильтруй — не тормози" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-27" AchivementId="00000000-0000-0000-0000-000000000027" icon="lab-perfect" type="circle" label="Фильтруй — не тормози" rotation="0">
         <geometry x="1700" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
@@ -231,25 +231,25 @@
     </node>
 
     <!-- АИСД (деревья, куча, B-дерево) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-28" AchivementId="00000000-0000-0000-0000-000000000028" type="circle" label="Башня для продвинутых" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-28" AchivementId="00000000-0000-0000-0000-000000000028" icon="lab-list" type="circle" label="Башня для продвинутых" rotation="0">
         <geometry x="1500" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-29" AchivementId="00000000-0000-0000-0000-000000000029" type="circle" label="Кучник" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-29" AchivementId="00000000-0000-0000-0000-000000000029" icon="lab-tree" type="circle" label="Кучник" rotation="0">
         <geometry x="1500" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-30" AchivementId="00000000-0000-0000-0000-000000000030" type="circle" label="B-древовод" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-30" AchivementId="00000000-0000-0000-0000-000000000030" icon="lab-tree" type="circle" label="B-древовод" rotation="0">
         <geometry x="1500" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-31" AchivementId="00000000-0000-0000-0000-000000000031" type="circle" label="Балансировщик" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-31" AchivementId="00000000-0000-0000-0000-000000000031" icon="lab-algorithm" type="circle" label="Балансировщик" rotation="0">
         <geometry x="1500" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
@@ -257,25 +257,25 @@
     </node>
 
     <!-- АИСД (хеш) и семантика порядка -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-32" AchivementId="00000000-0000-0000-0000-000000000032" type="circle" label="Полупорядоченный" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-32" AchivementId="00000000-0000-0000-0000-000000000032" icon="lab-graph" type="circle" label="Полупорядоченный" rotation="0">
         <geometry x="1300" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-33" AchivementId="00000000-0000-0000-0000-000000000033" type="circle" label="Хешер" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-33" AchivementId="00000000-0000-0000-0000-000000000033" icon="lab-memory" type="circle" label="Хешер" rotation="0">
         <geometry x="1300" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-34" AchivementId="00000000-0000-0000-0000-000000000034" type="circle" label="Автоперестройка" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-34" AchivementId="00000000-0000-0000-0000-000000000034" icon="lab-array" type="circle" label="Автоперестройка" rotation="0">
         <geometry x="1300" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-35" AchivementId="00000000-0000-0000-0000-000000000035" type="circle" label="Древолаз" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-35" AchivementId="00000000-0000-0000-0000-000000000035" icon="lab-tree" type="circle" label="Древолаз" rotation="0">
         <geometry x="1300" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
@@ -283,25 +283,25 @@
     </node>
 
     <!-- АИСД-графы и низкий уровень -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-36" AchivementId="00000000-0000-0000-0000-000000000036" type="circle" label="Кусок графика" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-36" AchivementId="00000000-0000-0000-0000-000000000036" icon="lab-graph" type="circle" label="Кусок графика" rotation="0">
         <geometry x="1100" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-37" AchivementId="00000000-0000-0000-0000-000000000037" type="circle" label="Путеискатель" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-37" AchivementId="00000000-0000-0000-0000-000000000037" icon="lab-target" type="circle" label="Путеискатель" rotation="0">
         <geometry x="1100" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-38" AchivementId="00000000-0000-0000-0000-000000000038" type="circle" label="Граф-теоретик" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-38" AchivementId="00000000-0000-0000-0000-000000000038" icon="lab-graph" type="circle" label="Граф-теоретик" rotation="0">
         <geometry x="1100" y="1460" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-39" AchivementId="00000000-0000-0000-0000-000000000039" type="circle" label="Без утечек" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-39" AchivementId="00000000-0000-0000-0000-000000000039" icon="lab-no-bugs" type="circle" label="Без утечек" rotation="0">
         <geometry x="1100" y="1290" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
@@ -309,49 +309,49 @@
     </node>
 
     <!-- Вершины треков (финалы по колонкам) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-40" AchivementId="00000000-0000-0000-0000-000000000040" type="circle" label="Аналитик функций" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-40" AchivementId="00000000-0000-0000-0000-000000000040" icon="test-growth" type="circle" label="Аналитик функций" rotation="0">
         <geometry x="1100" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-41" AchivementId="00000000-0000-0000-0000-000000000041" type="circle" label="Логик порядка" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-41" AchivementId="00000000-0000-0000-0000-000000000041" icon="activity-discussion" type="circle" label="Логик порядка" rotation="0">
         <geometry x="1300" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffcc80"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-42" AchivementId="00000000-0000-0000-0000-000000000042" type="circle" label="Властелин рекурсии" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-42" AchivementId="00000000-0000-0000-0000-000000000042" icon="lab-tree" type="circle" label="Властелин рекурсии" rotation="0">
         <geometry x="1500" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-43" AchivementId="00000000-0000-0000-0000-000000000043" type="circle" label="Повелитель линейных структур" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-43" AchivementId="00000000-0000-0000-0000-000000000043" icon="lab-master" type="circle" label="Повелитель линейных структур" rotation="0">
         <geometry x="1700" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-44" AchivementId="00000000-0000-0000-0000-000000000044" type="circle" label="Хранитель памяти" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-44" AchivementId="00000000-0000-0000-0000-000000000044" icon="lab-defense" type="circle" label="Хранитель памяти" rotation="0">
         <geometry x="1900" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#e0e0e0"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-45" AchivementId="00000000-0000-0000-0000-000000000045" type="circle" label="Инженер многомерных структур" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-45" AchivementId="00000000-0000-0000-0000-000000000045" icon="lab-array" type="circle" label="Инженер многомерных структур" rotation="0">
         <geometry x="2100" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#90caf9"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-46" AchivementId="00000000-0000-0000-0000-000000000046" type="circle" label="Очередник" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-46" AchivementId="00000000-0000-0000-0000-000000000046" icon="lab-list" type="circle" label="Очередник" rotation="0">
         <geometry x="2300" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-47" AchivementId="00000000-0000-0000-0000-000000000047" type="circle" label="Мастер базы" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-47" AchivementId="00000000-0000-0000-0000-000000000047" icon="lab-master" type="circle" label="Мастер базы" rotation="0">
         <geometry x="2500" y="1120" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ce93d8"/>
@@ -359,25 +359,25 @@
     </node>
 
     <!-- Финальные звания -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-52" AchivementId="00000000-0000-0000-0000-000000000052" type="circle" label="Итоги" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-52" AchivementId="00000000-0000-0000-0000-000000000052" icon="universal-graduate" type="circle" label="Итоги" rotation="0">
         <geometry x="3500" y="700" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffffff"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-53" AchivementId="00000000-0000-0000-0000-000000000053" type="circle" label="Мастер курса" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-53" AchivementId="00000000-0000-0000-0000-000000000053" icon="universal-trophy" type="circle" label="Мастер курса" rotation="0">
         <geometry x="3500" y="530" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffffff"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-54" AchivementId="00000000-0000-0000-0000-000000000054" type="circle" label="Ас курса" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-54" AchivementId="00000000-0000-0000-0000-000000000054" icon="universal-crown" type="circle" label="Ас курса" rotation="0">
         <geometry x="3700" y="530" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffffff"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-55" AchivementId="00000000-0000-0000-0000-000000000055" type="circle" label="Главный лентяй курса" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-55" AchivementId="00000000-0000-0000-0000-000000000055" icon="universal-sloth" type="circle" label="Главный лентяй курса" rotation="0">
         <geometry x="3300" y="530" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#ffffff"/>

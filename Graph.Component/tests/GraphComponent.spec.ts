@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import GraphComponent from '../src/components/GraphComponent.vue';
+import { achievementIcons, achievementIconGroups, getAchievementIcon } from '../src/components/achievementIcons';
+import { iconPreview } from '../src/dev/previewExamples';
 import {
     getLatestCanvasContext,
     runAnimationFrames
@@ -37,7 +39,64 @@ function findById(items: any[], id: string): any {
     return item;
 }
 
+class MockPath2D {
+    constructor(public data: string) {}
+}
+
+function mockIcons() {
+    vi.stubGlobal('Path2D', MockPath2D);
+}
+
 describe('GraphComponent', () => {
+    it('draws distinct catalogue icons for every group and exports their keys', async () => {
+        mockIcons();
+        expect(new Set(achievementIcons.map(i => i.id)).size).toBe(achievementIcons.length);
+        for (const group of Object.keys(achievementIconGroups)) {
+            const variants = achievementIcons.filter(i => i.group === group);
+            expect(new Set(variants.map(i => JSON.stringify(i.layers))).size).toBeGreaterThan(1);
+        }
+        expect(getAchievementIcon('lab-good')?.layers).not.toEqual(getAchievementIcon('lab-perfect')?.layers);
+        const wrapper = await mountGraph(iconPreview.xml);
+        const vm = wrapper.vm as any;
+        const exported = new DOMParser().parseFromString(vm.exportToXml(), 'application/xml');
+        for (const { id, layers } of achievementIcons) {
+            expect(exported.querySelector(`node[id="${id}"]`)?.getAttribute('icon')).toBe(id);
+            expect(getLatestCanvasContext().calls).toContainEqual({
+                name: 'stroke', args: [expect.objectContaining({ data: layers[0][1] })]
+            });
+        }
+        wrapper.unmount();
+    });
+
+    it('keeps hidden icons private and falls back to the title for an unknown key', async () => {
+        mockIcons();
+        const xml = achievementGraphXml.replace('label="Старт"', 'label="Старт" icon="unknown"')
+            .replace('label="Экзамен"', 'label="Экзамен" icon="test-good"');
+        const wrapper = await mountGraph(xml);
+        const vm = wrapper.vm as any;
+        expect(vm.graph.getNode('locked-node')._label_info.icon).toBe('lock');
+        expect(vm.exportToXml()).not.toContain('test-good');
+        expect(getLatestCanvasContext().calls.some(c => c.name === 'fillText' && c.args[0] === 'Старт')).toBe(true);
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 272, clientY: 130 });
+        expect(wrapper.get('[role="tooltip"]').text()).toBe('Заблокировано');
+        wrapper.unmount();
+    });
+
+    it('retains the tooltip when zoomed out and draws the title when zoomed in', async () => {
+        mockIcons();
+        const wrapper = await mountGraph(achievementGraphXml.replace('label="Старт"', 'label="Старт" icon="lab-start"'));
+        const calls = getLatestCanvasContext().calls;
+        const hasTitle = () => calls.some(c => c.name === 'fillText' && c.args[0] === 'Старт');
+        expect(hasTitle()).toBe(false);
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Старт');
+        vi.spyOn(getLatestCanvasContext(), 'getTransform').mockReturnValue({ a: 2 } as DOMMatrix);
+        (wrapper.vm as any).graph.requestRedraw();
+        runAnimationFrames();
+        expect(hasTitle()).toBe(true);
+        wrapper.unmount();
+    });
+
     it('creates graph objects from XML and applies achievement status styles', async () => {
         const wrapper = await mountGraph();
         const vm = wrapper.vm as any;
@@ -91,7 +150,9 @@ describe('GraphComponent', () => {
             ? 'Достижение получено'
             : 'Достижение доступно для получения');
         expect(card.get('.graph-description').text()).toBe('Код <теста>');
-        expect(card.text()).toContain('Сдача в срок');
+        expect(card.find('.graph-condition').exists()).toBe(state === 'available');
+        expect(card.text().includes('Как получить')).toBe(state === 'available');
+        expect(card.text().includes('Сдача в срок')).toBe(state === 'available');
         await canvas.trigger('mousemove', { clientX: 272, clientY: 130 });
         expect(wrapper.get(tooltip).text()).toBe('Заблокировано');
         await canvas.trigger('mouseleave');
@@ -140,6 +201,26 @@ describe('GraphComponent', () => {
         expect(vm.graph.getRenderEffect(node)).toBeUndefined();
         expect(vm.getObjectAt(127, 130)).toBe(node);
         expect(node._celebrating).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('removes the notification ring after hover and keeps the viewed award centered on reload', async () => {
+        const viewed = achievementGraphXml.replace('state="earned"', 'state="earned" awardId="a1"');
+        const pending = viewed.replace('awardId="a1"', 'awardId="a1" pendingAwardId="a1"');
+        const wrapper = await mountGraph(pending, { targetAwardId: 'a1' });
+        const vm = wrapper.vm as any;
+        const node = vm.graph.getNode('earned-node');
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 210, clientY: 130 });
+        await wrapper.get('canvas').trigger('mouseleave');
+        vi.spyOn(performance, 'now').mockReturnValue(node._awardBurst.startedAt + 4000);
+        runAnimationFrames();
+        expect(node._awardBurst).toBeUndefined();
+        expect(vm.graph.getRenderEffect(node)).toBeUndefined();
+        expect(vm.getObjectAt(210, 130)).toBe(node);
+        await wrapper.setProps({ xmlData: viewed });
+        const reloaded = vm.graph.getNode('earned-node');
+        expect(vm.graph.getRenderEffect(reloaded)).toBeUndefined();
+        expect(vm.getObjectAt(210, 130)).toBe(reloaded);
         wrapper.unmount();
     });
 
@@ -462,8 +543,10 @@ describe('GraphComponent', () => {
     });
 
     it('sends a pulse after the burst, opens the lock and updates a stationary tooltip', async () => {
+        mockIcons();
         const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
         const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"')
+            .replace('label="Экзамен"', 'label="Экзамен" icon="test-perfect"')
             .replace('state="locked"', 'state="available"');
         const wrapper = await mountGraph(xml);
         const graph = (wrapper.vm as any).graph;
@@ -482,6 +565,8 @@ describe('GraphComponent', () => {
         expect(wrapper.get('[role="tooltip"]').text()).toBe('Заблокировано');
         await hover(127);
         frame(1700);
+        const iconDrawn = () => calls.some(c => c.name === 'stroke' && c.args[0] instanceof Path2D);
+        expect(iconDrawn()).toBe(false);
         expect(target._unlock.travel).toBe(0);
         expect(calls.some(c => c.name === 'fillText' && c.args[0] === 'Экзамен')).toBe(false);
         await hover(272);
@@ -496,6 +581,7 @@ describe('GraphComponent', () => {
         await nextTick();
         expect(target._unlock).toBeUndefined();
         expect(target._color).toBe('#ffd54f');
+        expect(iconDrawn()).toBe(true);
         expect(wrapper.get('[role="tooltip"]').text()).toContain('Экзамен');
         await hover(127);
         expect(target._unlock).toBeUndefined();

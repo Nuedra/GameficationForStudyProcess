@@ -5,21 +5,21 @@ export const initialPreviewGraphXml = `<?xml version="1.0" encoding="UTF-8"?>
     <fill color="#f7fafc" />
   </background>
 
-  <node id="intro" type="circle" label="Старт" rotation="0">
+  <node id="intro" icon="attendance-first" type="circle" label="Старт" rotation="0">
     <status state="earned" />
     <geometry x="150" y="250" radius="45" />
     <background color="#4caf50" />
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <node id="practice" type="rectangle" label="Практика" rotation="0">
+  <node id="practice" icon="lab-good" type="rectangle" label="Практика" rotation="0">
     <status state="available" />
     <geometry x="360" y="205" width="150" height="90" />
     <background color="#ffd54f" />
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <node id="exam" type="rectangle" label="Экзамен" rotation="0">
+  <node id="exam" icon="test-perfect" type="rectangle" label="Экзамен" rotation="0">
     <status state="locked" />
     <geometry x="660" y="205" width="150" height="90" />
     <background color="#cfd8dc" />
@@ -48,21 +48,21 @@ export const refreshedPreviewGraphXml = `<?xml version="1.0" encoding="UTF-8"?>
     <fill color="#f7fafc" />
   </background>
 
-  <node id="intro" type="circle" label="Старт" rotation="0">
+  <node id="intro" icon="attendance-first" type="circle" label="Старт" rotation="0">
     <status state="earned" />
     <geometry x="150" y="250" radius="45" />
     <background color="#4caf50" />
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <node id="practice" type="rectangle" label="Практика" rotation="0">
+  <node id="practice" icon="lab-good" type="rectangle" label="Практика" rotation="0">
     <status state="earned" />
     <geometry x="360" y="205" width="150" height="90" />
     <background color="#4caf50" />
     <labelSettings color="#111827" font="16px Arial" />
   </node>
 
-  <node id="exam" type="rectangle" label="Экзамен" rotation="0">
+  <node id="exam" icon="test-perfect" type="rectangle" label="Экзамен" rotation="0">
     <status state="available" />
     <geometry x="660" y="205" width="150" height="90" />
     <background color="#ffd54f" />

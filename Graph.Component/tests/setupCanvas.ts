@@ -98,6 +98,7 @@ function createCanvasContext(): TestCanvasContext {
         context[name] = vi.fn(method(context, name));
     });
 
+    context.getTransform = () => ({ a: 1 });
     context.createRadialGradient = vi.fn((...args: unknown[]) => {
         record(context, 'createRadialGradient', args);
 

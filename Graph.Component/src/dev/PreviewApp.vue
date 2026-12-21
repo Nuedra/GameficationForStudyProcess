@@ -43,8 +43,7 @@
                 editable
                 :vertex-click-mode="vertexClickMode"
                 :xml-data="example.xml || graphXml"
-                :width="920"
-                :height="520" />
+                :width="920" />
         </section>
     </main>
 </template>
@@ -57,7 +56,7 @@
         refreshedPreviewGraphXml
     } from './previewGraphXml';
 
-    import { previewExamples } from './previewExamples';
+    import { iconPreview, previewExamples } from './previewExamples';
 
     type PreviewMode = 'initial' | 'refreshed';
 
@@ -73,7 +72,7 @@
                 mode: 'initial' as PreviewMode,
                 stickyLabels: false,
                 previewExamples,
-                exampleIndex: 0,
+                exampleIndex: location.hash === '#icons' ? previewExamples.indexOf(iconPreview) : 0,
                 graphXml: initialPreviewGraphXml
             };
         },

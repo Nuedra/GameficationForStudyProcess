@@ -19,8 +19,8 @@ public sealed class AchievementGraphXmlSerializerTests
         var xml = _serializer.Serialize(
             """
             <graph>
-              <node id="open" achievementId="11111111-1111-1111-1111-111111111111" label="Шаблон" />
-              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет" rarity="Секрет">
+              <node id="open" achievementId="11111111-1111-1111-1111-111111111111" label="Шаблон" icon="lab-good" />
+              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет" rarity="Секрет" icon="lab-perfect">
                 <description>Секрет</description><condition>Секрет</condition>
               </node>
               <node id="unknown" info="Секрет" label="Секрет"><rarity>Секрет</rarity></node>
@@ -38,6 +38,8 @@ public sealed class AchievementGraphXmlSerializerTests
         Assert.Equal("Код <теста>", node.Element("description")?.Value);
         Assert.Equal("Сдача в срок", node.Element("condition")?.Value);
         Assert.Equal("epic", node.Attribute("rarity")?.Value);
+        Assert.Equal("lab-good", node.Attribute("icon")?.Value);
+        Assert.DoesNotContain("lab-perfect", xml);
         Assert.DoesNotContain("legendary", xml);
         Assert.DoesNotContain("Секрет", xml);
     }

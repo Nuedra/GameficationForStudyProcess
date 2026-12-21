@@ -1,5 +1,24 @@
+import { achievementIcons, achievementIconGroups } from '../components/achievementIcons';
+
+export const iconPreview = {
+    title: 'Иконки достижений',
+    description: 'Наведите курсор на значок, чтобы увидеть его группу и ключ.',
+    dialect: '',
+    xml: `<graph>
+    <canvas width="920" height="${35 + Math.ceil(achievementIcons.length / 6) * 125}"/>
+    <background><fill color="#fafbff"/></background>
+    ${achievementIcons.map(({ id, group, title }, i) => `
+    <node id="${id}" icon="${id}" type="circle" label="${title}">
+        <geometry x="${85 + (i % 6) * 150}" y="${80 + Math.floor(i / 6) * 125}" radius="52"/>
+        <status state="earned"/>
+        <description>${achievementIconGroups[group]} · ${id}</description>
+    </node>`).join('')}
+    </graph>`
+};
+
 export const previewExamples = [
     { title: 'Достижения NIR', xml: '', dialect: '', description: '' },
+    iconPreview,
     {
         title: 'Статусы и анимация',
         description: 'У новой вершины видны искры. Скрытая вершина исключена из графа.',
@@ -280,7 +299,7 @@ export const previewExamples = [
   <canvas width="920" height="520"/>
   <background><fill color="#fafbff"/></background>
   ${['common', 'rare', 'epic', 'legendary'].map((rarity, i) => `
-  <node id="${rarity}" type="circle" label="${['Обычное', 'Редкое', 'Эпическое', 'Легендарное'][i]}" rarity="${rarity}">
+  <node id="${rarity}" icon="${['attendance-regular', 'lab-good', 'activity-idea', 'test-perfect'][i]}" type="circle" label="${['Обычное', 'Редкое', 'Эпическое', 'Легендарное'][i]}" rarity="${rarity}">
     <geometry x="${130 + i * 220}" y="260" radius="46"/>
     <status state="earned" pendingAwardId="preview-${rarity}"/>
     <labelSettings font="14px Arial" color="white"/>
