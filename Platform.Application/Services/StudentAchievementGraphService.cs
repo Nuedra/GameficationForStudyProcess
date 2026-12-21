@@ -14,6 +14,7 @@ public sealed class StudentAchievementGraphService(
     TimeProvider timeProvider,
     IAchievementGraphTemplateProvider templateProvider,
     IAchievementGraphXmlSerializer serializer,
+    StudentNotificationService notifications,
     AchievementProcessingCycle achievementProcessingCycle) : IStudentAchievementGraphService
 {
     private const string TemplateAchievementCriterionPrefix = "template_achievement_";
@@ -80,7 +81,9 @@ public sealed class StudentAchievementGraphService(
         if (accessStatus != StudentAchievementGraphQueryStatus.Success)
             return new StudentAchievementGraphQueryResult(accessStatus);
 
-        await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        var result = await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        if (result.AssignedAchievements.Count > 0)
+            notifications.NotifyChanged(studentId);
 
         return await GetGraphXmlAsync(
             studentId,
@@ -222,7 +225,7 @@ public sealed class StudentAchievementGraphService(
             var award = awards.GetValueOrDefault(id);
             return new AchievementGraphNodeState(
                 templateId, status, achievement.Title, achievement.Description, condition,
-                award is { IsFirstAnimationShown: false } ? award.Id : null);
+                award?.Id, award?.IsFirstAnimationShown ?? true);
         }).ToList();
     }
 

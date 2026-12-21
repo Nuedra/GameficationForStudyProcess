@@ -6,4 +6,5 @@ public sealed record AchievementGraphNodeState(
     string? Title = null,
     string? Description = null,
     string? Condition = null,
-    Guid? PendingAwardId = null);
+    Guid? AwardId = null,
+    bool IsFirstAnimationShown = true);

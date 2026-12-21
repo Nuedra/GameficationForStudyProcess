@@ -28,7 +28,7 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         {
             var state = GetAchievementId(node) is Guid id ? statesById.GetValueOrDefault(id) : null;
             var status = state?.Status ?? AchievementGraphStatus.Locked;
-            SetStatus(node, status, state?.PendingAwardId);
+            SetStatus(node, status, state);
             SetTooltip(node, state);
 
             var xmlId = node.Attribute("id")?.Value;
@@ -141,7 +141,7 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         return AchievementGraphStatus.Locked;
     }
 
-    private static void SetStatus(XElement element, AchievementGraphStatus status, Guid? pendingAwardId = null)
+    private static void SetStatus(XElement element, AchievementGraphStatus status, AchievementGraphNodeState? state = null)
     {
         var statusElement = element.Element("status");
         if (statusElement is null)
@@ -156,8 +156,9 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         }
 
         statusElement.SetAttributeValue("state", ToXmlValue(status));
-        statusElement.SetAttributeValue("pendingAwardId",
-            status == AchievementGraphStatus.Earned ? pendingAwardId : null);
+        var awardId = status == AchievementGraphStatus.Earned ? state?.AwardId : null;
+        statusElement.SetAttributeValue("awardId", awardId);
+        statusElement.SetAttributeValue("pendingAwardId", state?.IsFirstAnimationShown == false ? awardId : null);
     }
 
     private static string ToXmlValue(AchievementGraphStatus status)

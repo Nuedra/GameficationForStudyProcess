@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Application.Contracts;
+using Platform.Application.Services;
 using Platform.Core.Models;
 using Platform.DataAccess.Postgress;
 
@@ -614,6 +615,51 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var error = await response.Content.ReadFromJsonAsync<ApiErrorDto>(JsonOptions);
         Assert.Equal("authentication_required", error!.Code);
         Assert.NotEmpty(error.Message);
+    }
+
+    [Fact]
+    public async Task AchievementGraph_NotificationsAreScopedToStudentAndIndependentOfHover()
+    {
+        using var client = CreateClient();
+        var studentId = StudentApiFactory.StudentId;
+        await Login(client, studentId);
+        var notifications = factory.Services.GetRequiredService<StudentNotificationService>();
+        var initial = await notifications.GetAsync(studentId);
+        Assert.Equal(2, initial.Count);
+        Assert.All(initial, item => Assert.False(item.IsRead));
+        var discrete = Assert.Single(initial, item => item.CourseId == StudentApiFactory.AdditionalCourseId);
+        Assert.Equal("Дискретная математика", discrete.CourseTitle);
+        Assert.Equal("Первый коммит", discrete.Title);
+        Assert.Equal(AchievementRarity.Rare, discrete.Rarity);
+        Assert.False(await notifications.MarkReadAsync(StudentApiFactory.CoursePeerStudentId, discrete.AwardId));
+
+        var changes = new List<Guid>();
+        notifications.Changed += changes.Add;
+        try
+        {
+            Assert.True(await notifications.MarkReadAsync(studentId, discrete.AwardId));
+            Assert.True(await notifications.MarkReadAsync(studentId, discrete.AwardId));
+            Assert.Equal(new[] { studentId }, changes);
+            var items = await notifications.GetAsync(studentId);
+            Assert.False(items[0].IsRead);
+            Assert.Equal(discrete.AwardId, Assert.Single(items, item => item.IsRead).AwardId);
+            var graph = $"/api/student/courses/{discrete.CourseId}/{discrete.Year}/achievements/graph";
+            var doc = XDocument.Parse(await client.GetStringAsync(graph));
+            var status = doc.Root!.Elements("node").Single(n => (string?)n.Attribute("id") == "earned").Element("status")!;
+            Assert.Equal(discrete.AwardId.ToString(), (string?)status.Attribute("awardId"));
+            Assert.Equal(discrete.AwardId.ToString(), (string?)status.Attribute("pendingAwardId"));
+
+            var refresh = $"/api/student/courses/{StudentApiFactory.CourseId}/2026/achievements/graph/refresh";
+            (await client.PostAsync(refresh, null)).EnsureSuccessStatusCode();
+            (await client.PostAsync(refresh, null)).EnsureSuccessStatusCode();
+            Assert.Equal(new[] { studentId, studentId }, changes);
+            Assert.Contains(await notifications.GetAsync(studentId),
+                item => item.Title == "Полпути пройдено!" && !item.IsRead && item.CourseTitle == "Алгоритмы");
+        }
+        finally
+        {
+            notifications.Changed -= changes.Add;
+        }
     }
 
     [Fact]

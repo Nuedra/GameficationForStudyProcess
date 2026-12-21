@@ -109,6 +109,23 @@ describe('GraphComponent', () => {
         wrapper.unmount();
     });
 
+    it('centers the notified award without dismissing its animation and restores the overview', async () => {
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" awardId="a1" pendingAwardId="a1"');
+        const wrapper = await mountGraph(xml, { targetAwardId: 'a1', showAnalysisControls: true });
+        const vm = wrapper.vm as any;
+        const node = vm.graph.getNode('earned-node');
+        expect(vm.getObjectAt(210, 130)).toBe(node);
+        expect(vm.graph.getRenderEffect(node)?.color).toBe('#155bc4');
+        expect(node._celebrating).toBe(true);
+        expect(wrapper.emitted('award-viewed')).toBeUndefined();
+        const reset = wrapper.findAll('button').find(button => button.text() === 'Показать всё дерево');
+        await reset!.trigger('click');
+        expect(vm.graph.getRenderEffect(node)).toBeUndefined();
+        expect(vm.getObjectAt(127, 130)).toBe(node);
+        expect(node._celebrating).toBe(true);
+        wrapper.unmount();
+    });
+
     it('centers graph nodes in the viewport after loading XML', async () => {
         const wrapper = await mountGraph();
         const vm = wrapper.vm as any;

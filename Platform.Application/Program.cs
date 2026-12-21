@@ -169,6 +169,7 @@ try
     builder.Services.AddScoped<IUserIdentityService, UserIdentityService>();
     builder.Services.AddScoped<IUserSessionService, UserSessionService>();
     builder.Services.AddScoped<IStudentCourseService, StudentCourseService>();
+    builder.Services.AddSingleton<StudentNotificationService>();
     builder.Services.AddScoped<IStudentLeaderboardService, StudentLeaderboardService>();
     builder.Services.AddScoped<IStudentStatisticsService, StudentStatisticsService>();
     builder.Services.AddScoped<IStaffCourseService, StaffCourseService>();

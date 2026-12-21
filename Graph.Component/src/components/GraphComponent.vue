@@ -1,10 +1,13 @@
 ﻿<template>
-    <div class="graph-container" @click="hideContextMenu" @keydown.esc="clearFocus">
+    <div class="graph-container" @click="hideContextMenu" @keydown.esc="clearFocus()">
         <div v-if="showAnalysisControls" class="graph-tools">
             <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
                 <button v-for="mode in modes" :key="mode.id" type="button"
                         :aria-pressed="analysisMode === mode.id"
                         @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
+            </div>
+            <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
+                <button type="button" @click="clearFocus()">Показать всё дерево</button>
             </div>
             <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
                 {{ analysisHint }}
@@ -72,6 +75,7 @@
             showAnalysisControls: Boolean,
             editable: Boolean,
             celebrateUpdates: Boolean,
+            targetAwardId: String,
             width: {
                 type: Number,
                 default: undefined
@@ -157,12 +161,13 @@
             },
 
             setAnalysisMode(mode: AnalysisMode): void {
-                this.analysisMode = mode;
                 if (this.graph) this.graph.clicked = null;
-                this.clearFocus();
+                this.clearFocus(mode);
             },
 
-            clearFocus(): void {
+            clearFocus(mode?: AnalysisMode): void {
+                if (this.analysisMode === 'normal' && this.focusId) this.fitGraphToCanvas();
+                if (mode) this.analysisMode = mode;
                 this.hideContextMenu();
                 this.focusId = '';
                 this.refreshEffects();
@@ -193,6 +198,9 @@
                 const effects = focus && this.analysisMode === 'neighbors'
                     ? automaton.highlight(focus)
                     : automaton.compute(this.neighborhoodDialect);
+                if (focus && this.analysisMode === 'normal') {
+                    effects.set(focus._id, { color: '#155bc4', depth: 0 });
+                }
                 this.graph.setNeighborhoodEffects(effects);
             },
 
@@ -667,6 +675,8 @@
                 this.refreshNeighborhoodEffects();
                 this.applyReachabilityFromXml(xmlDoc);
                 this.fitGraphToCanvas();
+                const target = this.graph.getNode(this.focusId);
+                if (target && this.analysisMode === 'normal') this.graph.centerOnNode(target);
                 this.setupEnhancedClickHandlers();
                 this.setupEventListeners();
             },
@@ -962,7 +972,11 @@
                             nodeObj._dialectType = dialectType;
                             nodeObj._achievementState = status;
                             if (status === 'earned') {
-                                const awardId = node.querySelector('status')?.getAttribute('pendingAwardId');
+                                const statusElement = node.querySelector('status');
+                                if (this.targetAwardId && statusElement?.getAttribute('awardId') === this.targetAwardId) {
+                                    this.focusId = id;
+                                }
+                                const awardId = statusElement?.getAttribute('pendingAwardId');
                                 if (awardId && !this.viewedAwards.has(awardId)) {
                                     nodeObj._pendingAwardId = awardId;
                                     nodeObj._celebrating = true;

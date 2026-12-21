@@ -11,7 +11,11 @@
         <div class="top-row px-4 d-flex align-items-center justify-content-end gap-3">
             <AuthorizeView>
                 <Authorized Context="authenticationState">
-                    <span class="text-muted small">
+                    @if (authenticationState.User.IsInRole("student") && authenticationState.User.TryGetUserId(out var studentId))
+                    {
+                        <NotificationBell @key="studentId" StudentId="@studentId" />
+                    }
+                    <span class="text-muted small text-truncate">
                         <span class="oi oi-person me-1" aria-hidden="true"></span>@authenticationState.User.Identity?.Name
                     </span>
                     <a class="btn btn-sm btn-outline-secondary" href="logout">

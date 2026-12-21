@@ -1,6 +1,7 @@
 @page "/achievements"
 @attribute [Authorize(Roles = "student")]
 @inject IJSRuntime JsRuntime
+@inject NavigationManager Navigation
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IStudentCourseService StudentCourseService
 
@@ -39,7 +40,7 @@ else
     {
         <div class="mb-3" style="max-width: 420px;">
             <label for="courseSelect" class="form-label">Курс</label>
-            <select id="courseSelect" class="form-select" @onchange="OnCourseChangedAsync">
+            <select id="courseSelect" class="form-select" value="@($"{_selectedCourseId}:{_selectedYear}")" @onchange="OnCourseChanged">
                 @foreach (var course in _courses)
                 {
                     <option value="@($"{course.Id}:{course.Year}")">@course.Title</option>
@@ -94,6 +95,11 @@ else
 }
 
 @code {
+    [SupplyParameterFromQuery] public Guid? CourseId { get; set; }
+    [SupplyParameterFromQuery] public int? Year { get; set; }
+    [SupplyParameterFromQuery] public Guid? AwardId { get; set; }
+
+    private bool _renderGraph;
     private const string GraphElementId = "achievements-graph-main";
     private readonly string _graphElementId = GraphElementId;
 
@@ -106,11 +112,36 @@ else
     private string? _graphError;
     private string? _pageError;
 
+    protected override void OnParametersSet()
+    {
+        if (_courses is { Count: > 0 }) SelectCourse();
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (firstRender)
+            await LoadPageAsync();
+        else if (_renderGraph)
+        {
+            _renderGraph = false;
+            await LoadGraphAsync(false);
+        }
+    }
 
-        await LoadPageAsync();
+    private void SelectCourse()
+    {
+        var selected = CourseId is null && Year is null
+            ? _courses![0]
+            : _courses!.FirstOrDefault(c => c.Id == CourseId && c.Year == Year);
+        _renderGraph = selected is not null;
+        if (selected is null)
+        {
+            _pageError = "Этот курс недоступен.";
+            return;
+        }
+        _pageError = null;
+        _selectedCourseId = selected.Id;
+        _selectedYear = selected.Year;
     }
 
     private async Task LoadPageAsync()
@@ -130,11 +161,7 @@ else
 
             _isAuthenticated = true;
             _courses = await StudentCourseService.GetCoursesAsync(studentId);
-            if (_courses.Count > 0)
-            {
-                _selectedCourseId = _courses[0].Id;
-                _selectedYear = _courses[0].Year;
-            }
+            if (_courses.Count > 0) SelectCourse();
         }
         catch
         {
@@ -145,12 +172,9 @@ else
             _isLoading = false;
             StateHasChanged();
         }
-
-        if (_isAuthenticated && _pageError == null && _selectedCourseId != Guid.Empty)
-            await LoadGraphAsync(false);
     }
 
-    private async Task OnCourseChangedAsync(ChangeEventArgs e)
+    private void OnCourseChanged(ChangeEventArgs e)
     {
         var val = e.Value?.ToString() ?? "";
         var colon = val.IndexOf(':');
@@ -158,9 +182,7 @@ else
             && Guid.TryParse(val[..colon], out var courseId)
             && int.TryParse(val[(colon + 1)..], out var year))
         {
-            _selectedCourseId = courseId;
-            _selectedYear = year;
-            await LoadGraphAsync(false);
+            Navigation.NavigateTo($"achievements?courseId={courseId}&year={year}");
         }
     }
 
@@ -183,7 +205,7 @@ else
                 ? "achievementGraphHost.renderRefresh"
                 : "achievementGraphHost.render";
             var error = await JsRuntime.InvokeAsync<string>(
-                jsFunc, _graphElementId, _selectedCourseId, _selectedYear);
+                jsFunc, _graphElementId, _selectedCourseId, _selectedYear, null, null, useRefresh ? null : AwardId);
             _graphError = string.IsNullOrWhiteSpace(error) ? null : error;
         }
         catch

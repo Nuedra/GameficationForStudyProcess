@@ -27,15 +27,15 @@
         });
     }
 
-    async function render(elementId, courseId, year, width, height) {
-        return await loadGraph(elementId, courseId, year, width, height, false);
+    async function render(elementId, courseId, year, width, height, awardId) {
+        return await loadGraph(elementId, courseId, year, width, height, false, awardId);
     }
 
     async function renderRefresh(elementId, courseId, year, width, height) {
         return await loadGraph(elementId, courseId, year, width, height, true);
     }
 
-    async function loadGraph(elementId, courseId, year, width, height, useRefresh) {
+    async function loadGraph(elementId, courseId, year, width, height, useRefresh, awardId) {
         const container = document.getElementById(elementId);
         if (!container)
             return "Контейнер графа не найден.";
@@ -87,6 +87,8 @@
             const xml = await response.text();
             if (!isCurrent()) return "";
             entry.props.value = {
+                key: awardId || 'overview',
+                targetAwardId: awardId || undefined,
                 xmlData: xml,
                 width: effectiveWidth,
                 height: effectiveHeight,
@@ -105,6 +107,10 @@
                     }
                 });
                 entry.app.mount(container);
+            }
+            if (awardId) {
+                await window.Vue.nextTick();
+                if (isCurrent()) container.scrollIntoView({ block: 'center' });
             }
             return "";
         } catch (error) {

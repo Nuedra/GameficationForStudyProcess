@@ -15,6 +15,7 @@ public sealed class AchievementManagementService(
     IAccessPolicyService accessPolicy,
     ILmsDataSource lmsDataSource,
     AchievementProcessingCycle achievementProcessingCycle,
+    StudentNotificationService notifications,
     TimeProvider timeProvider,
     ILogger<AchievementManagementService> logger) : IAchievementManagementService
 {
@@ -183,6 +184,7 @@ public sealed class AchievementManagementService(
             return new AchievementManagementResult(AchievementManagementStatus.HasDependencies);
         }
 
+        List<Guid> affectedStudents = [];
         if (awardCount > 0)
         {
             var awards = await dbContext.StudentAchievements
@@ -198,10 +200,13 @@ public sealed class AchievementManagementService(
                     AchievementAwardAuditReason.AchievementDeletion,
                     occurredAt)));
             dbContext.StudentAchievements.RemoveRange(awards);
+            affectedStudents.AddRange(awards.Select(a => a.StudentID));
         }
 
         dbContext.Achievements.Remove(entity);
         await dbContext.SaveChangesAsync(cancellationToken);
+        foreach (var studentId in affectedStudents)
+            notifications.NotifyChanged(studentId);
 
         logger.LogInformation(
             "Achievement deleted. UserId={UserId}, Role={Role}, CourseId={CourseId}, Year={Year}, AchievementId={AchievementId}, RevokedAwardCount={RevokedAwardCount}",
@@ -389,7 +394,15 @@ public sealed class AchievementManagementService(
             return new AchievementManagementResult(AchievementManagementStatus.AwardAlreadyExists);
         }
 
-        await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        try
+        {
+            await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        }
+        finally
+        {
+            // The manual award has already been saved even if the subsequent cycle fails.
+            notifications.NotifyChanged(studentId);
+        }
 
         logger.LogInformation(
             "Achievement award granted manually. UserId={UserId}, Role={Role}, CourseId={CourseId}, Year={Year}, AchievementId={AchievementId}, StudentId={StudentId}",
@@ -470,6 +483,7 @@ public sealed class AchievementManagementService(
         if (cascadeAwards.Count > 0)
             dbContext.StudentAchievements.RemoveRange(cascadeAwards);
         await dbContext.SaveChangesAsync(cancellationToken);
+        notifications.NotifyChanged(studentId);
 
         logger.LogInformation(
             "Achievement award revoked. UserId={UserId}, Role={Role}, CourseId={CourseId}, Year={Year}, AchievementId={AchievementId}, StudentId={StudentId}, CascadedAwardCount={CascadedAwardCount}",

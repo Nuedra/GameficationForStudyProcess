@@ -492,6 +492,15 @@ export class Graph {
         this.requestRedraw();
     }
 
+    centerOnNode(node: Node): void {
+        const bounds = this.getNodeBounds(node);
+        if (!this._canvas || !bounds || this.isItemHidden(node)) return;
+        this._scale = Math.min(1, this._canvas.height / 220);
+        this._offsetX = this._canvas.width / 2 - (bounds.minX + bounds.maxX) / 2 * this._scale;
+        this._offsetY = this._canvas.height / 2 - (bounds.minY + bounds.maxY) / 2 * this._scale;
+        this.requestRedraw();
+    }
+
     fitViewportToNodes(viewportWidth?: number, viewportHeight?: number, padding: number = 60): void {
         if (!this._canvas || this._nodes.length === 0) return;
 
