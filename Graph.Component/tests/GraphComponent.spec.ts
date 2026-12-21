@@ -388,7 +388,7 @@ describe('GraphComponent', () => {
         const vm = wrapper.vm as any;
         expect(vm.graph.getNode('earned-node')._celebrating).toBe(false);
         await wrapper.setProps({ xmlData: refreshedAchievementGraphXml });
-        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60000);
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60000);
         runAnimationFrames();
         const node = vm.graph.getNode('locked-node');
         expect(node._color).toBe('#4caf50');
@@ -397,15 +397,137 @@ describe('GraphComponent', () => {
         expect(getLatestCanvasContext().calls).toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
         await wrapper.get('canvas').trigger('mousemove', { clientX: 272, clientY: 130 });
         expect(node._celebrating).toBe(false);
-        // The separate hover glow can still request frames while the pointer is over the node.
-        getLatestCanvasContext().calls.length = 0;
-        runAnimationFrames();
-        expect(getLatestCanvasContext().calls).not.toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
+        const start = node._awardBurst.startedAt;
         await wrapper.get('canvas').trigger('mouseleave');
+        getLatestCanvasContext().calls.length = 0;
+        clock.mockReturnValue(start + 300);
         runAnimationFrames();
+        const calls = getLatestCanvasContext().calls;
+        expect(calls).toContainEqual({ name: 'scale', args: [1.2, 1.2] });
+        expect(calls.some(call => call.name === 'createRadialGradient')).toBe(true);
+        expect(calls).not.toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
+        clock.mockReturnValue(start + 1800);
+        runAnimationFrames();
+        expect(node._awardBurst).toBeUndefined();
         const count = getLatestCanvasContext().calls.length;
         runAnimationFrames();
         expect(getLatestCanvasContext().calls).toHaveLength(count);
+        wrapper.unmount();
+    });
+
+    it.each([
+        ['common', '#ffffff', 1, 10],
+        ['rare', '#63caff', 2, 20],
+        ['epic', '#d099ff', 3, 35],
+        ['legendary', '#ffdc58', 4, 50]
+    ] as const)('plays the %s burst only on first hover', async (rarity, color, waves, count) => {
+        const xml = achievementGraphXml.replace('label="Старт"', `label="Старт" rarity="${rarity}"`)
+            .replace('state="earned"', 'state="earned" pendingAwardId="a1"');
+        const wrapper = await mountGraph(xml);
+        const canvas = wrapper.get('canvas');
+        const node = (wrapper.vm as any).graph.getNode('earned-node');
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+        const hover = () => canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        expect(node._awardBurst).toBeUndefined();
+        await hover();
+        await canvas.trigger('mouseleave');
+        clock.mockReturnValue(1650);
+        const calls = getLatestCanvasContext().calls;
+        calls.length = 0;
+        runAnimationFrames();
+        expect(calls.filter(c => c.name === 'set:strokeStyle' && c.args[0] === color)).toHaveLength(waves);
+        const burst = calls.slice(calls.findIndex(c => c.name === 'set:strokeStyle' && c.args[0] === color));
+        expect(burst.filter(c => c.name === 'set:fillStyle' && c.args[0] === color)).toHaveLength(count);
+        await hover();
+        expect(node._awardBurst.startedAt).toBe(1000);
+        clock.mockReturnValue(2800);
+        runAnimationFrames();
+        await canvas.trigger('mouseleave');
+        await hover();
+        expect(node._awardBurst).toBeUndefined();
+        expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        wrapper.unmount();
+    });
+
+    it('acknowledges the award without a burst when reduced motion is requested', async () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: true }));
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"');
+        const wrapper = await mountGraph(xml);
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
+        const node = (wrapper.vm as any).graph.getNode('earned-node');
+        expect(node._celebrating).toBe(false);
+        expect(node._awardBurst).toBeUndefined();
+        expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        wrapper.unmount();
+    });
+
+    it('sends a pulse after the burst, opens the lock and updates a stationary tooltip', async () => {
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"')
+            .replace('state="locked"', 'state="available"');
+        const wrapper = await mountGraph(xml);
+        const graph = (wrapper.vm as any).graph;
+        const target = graph.getNode('locked-node');
+        const canvas = wrapper.get('canvas');
+        const hover = (clientX: number) => canvas.trigger('mousemove', { clientX, clientY: 130 });
+        const calls = getLatestCanvasContext().calls;
+        const frame = (time: number) => {
+            calls.length = 0;
+            clock.mockReturnValue(time);
+            runAnimationFrames();
+        };
+
+        expect(target._achievementState).toBe('available');
+        await hover(272);
+        expect(wrapper.get('[role="tooltip"]').text()).toBe('Заблокировано');
+        await hover(127);
+        frame(1700);
+        expect(target._unlock.travel).toBe(0);
+        expect(calls.some(c => c.name === 'fillText' && c.args[0] === 'Экзамен')).toBe(false);
+        await hover(272);
+        frame(2100);
+        expect(target._unlock.travel).toBeGreaterThan(0);
+        expect(target._unlock.opening).toBe(0);
+        expect(calls).toContainEqual({ name: 'set:strokeStyle', args: ['#fffde7'] });
+        frame(2600);
+        expect(target._unlock.opening).toBeGreaterThan(0);
+        expect(calls.some(c => c.name === 'rotate' && Number(c.args[0]) < 0)).toBe(true);
+        frame(3100);
+        await nextTick();
+        expect(target._unlock).toBeUndefined();
+        expect(target._color).toBe('#ffd54f');
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Экзамен');
+        await hover(127);
+        expect(target._unlock).toBeUndefined();
+        expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        await wrapper.setProps({ xmlData: xml + '\n' });
+        expect((wrapper.vm as any).graph.getNode('locked-node')._unlock).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it('only stages newly available branches and skips already accessible or still locked targets', async () => {
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"')
+            .replace('</graph>', `
+                <node id="old" type="circle"><geometry x="80" y="80" radius="10"/><status state="earned"/></node>
+                ${['first', 'second', 'shared'].map(id => `
+                    <node id="${id}" type="circle"><geometry x="180" y="80" radius="10"/><status state="available"/></node>
+                    <edge id="to-${id}" type="line" source="earned-node" target="${id}">
+                        <status state="available"/><geometry startX="104" startY="80" endX="170" endY="80"/>
+                    </edge>`).join('')}
+                <edge id="old-path" type="line" source="old" target="shared">
+                    <status state="available"/><geometry startX="90" startY="80" endX="170" endY="80"/>
+                </edge>
+            </graph>`);
+        const wrapper = await mountGraph(xml);
+        const graph = (wrapper.vm as any).graph;
+        expect(graph.getNode('shared')._unlock).toBeUndefined();
+        expect(graph.getNode('locked-node')._unlock).toBeUndefined();
+        const source = graph.getNode('earned-node');
+        const canvas = wrapper.get('canvas');
+        await canvas.trigger('mousemove', { clientX: source._x * graph.viewportScale + graph._offsetX + 16,
+            clientY: source._y * graph.viewportScale + graph._offsetY });
+        for (const id of ['first', 'second']) expect(graph.getNode(id)._unlock.edge._id).toBe('to-' + id);
+        expect(graph.getNode('locked-node')._label_info.icon).toBe('lock');
         wrapper.unmount();
     });
 

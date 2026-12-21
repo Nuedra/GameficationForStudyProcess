@@ -52,6 +52,7 @@
 <script lang="ts">
     import { defineComponent, markRaw, ref, PropType } from 'vue';
     import * as Graph from './Graph';
+    import { AwardBurst, type EffectCenter } from './GraphEffects';
     import GraphViewportControls from './GraphViewportControls.vue';
     import * as Dialect from './Dialect';
     import { parseNeighborhoodDialect, type NeighborhoodDialectConfig } from './DialectNeighborhood';
@@ -64,6 +65,7 @@
         { id: 'reachable', label: 'Достижимость' }
     ] as const;
     interface GraphTooltip {
+        burstArea?: EffectCenter;
         message: string;
         status?: string;
         title?: string;
@@ -744,12 +746,12 @@
 
                 // Standalone XML can describe status changes without server award IDs.
                 const celebrateOnEarn = new Set<string>();
-                if (this.celebrateUpdates && this.graph) {
-                    for (const node of this.graph._nodes) {
-                        if (node._achievementState && (node._achievementState !== 'earned' ||
-                            (node._celebrating && !node._pendingAwardId))) {
-                            celebrateOnEarn.add(node._id);
-                        }
+                const alreadyVisible = new Set<string>();
+                for (const node of this.graph?._nodes || []) {
+                    if (node._achievementState === 'available' && !node._unlock) alreadyVisible.add(node._id);
+                    if (this.celebrateUpdates && node._achievementState && (node._achievementState !== 'earned' ||
+                        (node._celebrating && !node._pendingAwardId))) {
+                        celebrateOnEarn.add(node._id);
                     }
                 }
                 if (reuseGraph && this.graph) {
@@ -776,6 +778,16 @@
                 }
                 this.refreshNeighborhoodEffects();
                 this.applyReachabilityFromXml(xmlDoc);
+                if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                    this.graph.prepareUnlocks(alreadyVisible);
+                }
+                this.graph.onUnlocked = (node: Graph.Node) => {
+                    if (this.graph.hovered !== node) return;
+                    this.tooltip = this.getTooltip(node);
+                    const center = this.graph.awardBurstArea(node);
+                    const rect = canvas.getBoundingClientRect();
+                    if (center) this.$nextTick(() => this.positionTooltip(rect.left + center.x, rect.top + center.y));
+                };
                 this.fitGraphToCanvas();
                 const target = this.graph.getNode(this.focusId);
                 if (target && this.analysisMode === 'normal') {
@@ -1477,9 +1489,10 @@
 
             getTooltip(item: Graph.Node | Graph.Edge | null): GraphTooltip | null {
                 if (!(item instanceof Graph.Node)) return null;
-                if (item._achievementState === 'locked') return { message: 'Заблокировано' };
+                if (item._unlock || item._achievementState === 'locked') return { message: 'Заблокировано' };
                 if (item._achievementState) {
                     return {
+                        burstArea: item._awardBurst ? this.graph.awardBurstArea(item) : undefined,
                         title: item._label_info?.text,
                         status: item._achievementState,
                         message: this.getStatusTooltip(item._achievementState),
@@ -1494,9 +1507,16 @@
                 const container = this.containerRef;
                 if (!tooltip || !container) return;
                 const bounds = container.getBoundingClientRect();
+                const area = this.tooltip?.burstArea;
+                if (area && this.graphCanvas) {
+                    const canvas = this.graphCanvas.getBoundingClientRect();
+                    clientX = canvas.left + area.x;
+                    clientY = canvas.top + area.y;
+                }
                 const place = (cursor: number, size: number, start: number, end: number) => {
-                    const gap = 14;
-                    const preferred = cursor + gap + size <= end ? cursor + gap : cursor - gap - size;
+                    const gap = area ? area.radius / Math.SQRT2 + 5 : 14;
+                    const after = cursor + gap + size <= end || (area && end - cursor > cursor - start);
+                    const preferred = after ? cursor + gap : cursor - gap - size;
                     return Math.max(start, Math.min(preferred, end - size));
                 };
                 const x = place(clientX, tooltip.offsetWidth, Math.max(0, bounds.left), Math.min(window.innerWidth, bounds.right));
@@ -1533,6 +1553,10 @@
                         (hovered._celebrating || hovered._status === 'new')) {
                         hovered._celebrating = false;
                         hovered._status = 'achived';
+                        if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                            hovered._awardBurst = new AwardBurst(hovered._details?.rarity);
+                        }
+                        this.graph.startUnlocks(hovered);
                         if (hovered._pendingAwardId) {
                             this.viewedAwards.add(hovered._pendingAwardId);
                             this.$emit('award-viewed', hovered._pendingAwardId);

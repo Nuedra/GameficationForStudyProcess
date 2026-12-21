@@ -272,4 +272,19 @@ export const previewExamples = [
   </edge>
 </graph>`
     },
+    {
+        title: 'Получение достижения',
+        description: 'Наведите курсор на каждую награду, чтобы сравнить эффекты четырёх редкостей.',
+        dialect: '',
+        xml: `<graph>
+  <canvas width="920" height="520"/>
+  <background><fill color="#fafbff"/></background>
+  ${['common', 'rare', 'epic', 'legendary'].map((rarity, i) => `
+  <node id="${rarity}" type="circle" label="${['Обычное', 'Редкое', 'Эпическое', 'Легендарное'][i]}" rarity="${rarity}">
+    <geometry x="${130 + i * 220}" y="260" radius="46"/>
+    <status state="earned" pendingAwardId="preview-${rarity}"/>
+    <labelSettings font="14px Arial" color="white"/>
+  </node>`).join('')}
+</graph>`
+    },
 ];

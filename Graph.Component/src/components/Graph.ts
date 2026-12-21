@@ -1,7 +1,7 @@
 ﻿import {
-    AchievementFlag, NeighborhoodRenderEffect, isNodeHiddenStatus, hasNodeStatusAnimation,
+    AchievementFlag, AwardBurst, EffectCenter, NeighborhoodRenderEffect, isNodeHiddenStatus, hasNodeStatusAnimation,
     applyNodeStatusCanvasStyle, applyNodeNeighborhoodCanvasStyle,
-    drawNodeStatusAnimation, drawNodeNeighborhoodAnimation
+    drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawUnlockPulse
 } from './GraphEffects';
 
 export { configureNodeStatus, normalizeAchievementFlag, isNodeHiddenStatus } from './GraphEffects';
@@ -560,6 +560,27 @@ export class Graph {
             : { minX, minY, maxX, maxY };
     }
 
+    private getEffectCenter(node: Node): EffectCenter | undefined {
+        const bounds = this.getNodeBounds(node);
+        if (!bounds) return;
+        return {
+            x: (bounds.minX + bounds.maxX) / 2,
+            y: (bounds.minY + bounds.maxY) / 2,
+            radius: Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2
+        };
+    }
+
+    awardBurstArea(node: Node): EffectCenter | undefined {
+        const center = this.getEffectCenter(node);
+        if (!center) return;
+        const radius = center.radius * this._scale;
+        return {
+            x: center.x * this._scale + this._offsetX,
+            y: center.y * this._scale + this._offsetY,
+            radius: radius * 1.15 + AwardBurst.reach(radius)
+        };
+    }
+
     private getNodeBounds(node: Node): { minX: number; minY: number; maxX: number; maxY: number } | null {
         const item = node as any;
 
@@ -731,6 +752,81 @@ export class Graph {
         return undefined;
     }
 
+    onUnlocked?: (node: Node) => void;
+
+    prepareUnlocks(alreadyVisible: Set<string>): void {
+        // В NIR достаточно одного полученного предшественника.
+        const candidates = new Set<Node>();
+        for (const edge of this._edges) {
+            const source = edge._source;
+            const target = edge._target;
+            if (edge._achievementState !== 'available' || source?._achievementState !== 'earned' ||
+                target?._achievementState !== 'available') continue;
+            if (hasNodeStatusAnimation(source) && !this.isItemHidden(edge)) candidates.add(target);
+            else alreadyVisible.add(target._id);
+        }
+        candidates.forEach(target => {
+            if (!alreadyVisible.has(target._id)) target._unlock = new UnlockTransition();
+        });
+    }
+
+    startUnlocks(source: Node): void {
+        for (const edge of this._edges) {
+            const target = edge._target;
+            if (edge._source !== source || edge._achievementState !== 'available' || !target?._unlock) continue;
+            if (source._awardBurst) target._unlock.begin(edge, source._awardBurst);
+            else target._unlock = undefined;
+        }
+    }
+
+    private advanceUnlocks(now: number): void {
+        for (const node of this._nodes) {
+            const transition = node._unlock;
+            if (!transition?.edge) continue;
+            transition.advance(now);
+            if (transition.opening >= 1) {
+                node._unlock = undefined;
+                this.onUnlocked?.(node);
+            } else {
+                this.requestRedraw();
+            }
+        }
+    }
+
+    private drawUnlockingNode(node: Node, ctx: CanvasRenderingContext2D, transition: UnlockTransition): void {
+        const center = this.getEffectCenter(node);
+        if (!center) return this.drawItem(node, ctx);
+        const { opening, reveal } = transition;
+        const label = node._label;
+        const color = node._color;
+        try {
+            node._label = undefined;
+            node._color = `rgb(${207 + 48 * reveal}, ${216 - 3 * reveal}, ${220 - 141 * reveal})`;
+            this.drawItem(node, ctx);
+        } finally {
+            node._label = label;
+            node._color = color;
+        }
+
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        if (opening > 0) {
+            ctx.beginPath();
+            ctx.arc(0, 0, center.radius + (3 + 15 * opening) / this._scale, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 174, 0, ${1 - opening})`;
+            ctx.lineWidth = 3 / this._scale;
+            ctx.stroke();
+        }
+        ctx.globalAlpha *= 1 - reveal;
+        ctx.translate(0, -18 * reveal);
+        Label.drawLockIcon(ctx, Math.min(1, opening * 3));
+        ctx.restore();
+        if (reveal > 0 && label) {
+            ctx.globalAlpha *= reveal;
+            label.draw_canvas(ctx);
+        }
+    }
+
     draw_all_canvas(ctx: CanvasRenderingContext2D) {
         if (!this._ctx || !this._canvas) return;
 
@@ -738,6 +834,9 @@ export class Graph {
         ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
         ctx.save();
         this.applyViewport(ctx);
+
+        const now = performance.now();
+        this.advanceUnlocks(now);
 
         // На совпадающих участках другие линии не должны закрывать выделенную стрелку.
         for (const edge of this._edges) {
@@ -751,16 +850,27 @@ export class Graph {
         }
 
         for (const node of this._nodes) {
+            if (node._awardBurst?.finished(now)) node._awardBurst = undefined;
             if (this.isItemHidden(node)) continue;
             const effect = this.getRenderEffect(node);
             const originalColor = node._color;
             ctx.save();
             try {
+                if (node._awardBurst) {
+                    const scale = node._awardBurst.nodeScale(now);
+                    const center = this.getEffectCenter(node);
+                    if (scale > 1 && center) {
+                        ctx.translate(center.x, center.y);
+                        ctx.scale(scale, scale);
+                        ctx.translate(-center.x, -center.y);
+                    }
+                }
                 applyNodeStatusCanvasStyle(node, ctx);
                 applyNodeNeighborhoodCanvasStyle(ctx, effect);
                 // В NIR заливка всегда обозначает серверный статус, цвет анализа показываем кольцом.
                 if (effect?.color && !node._achievementState) node._color = effect.color;
-                this.drawItem(node, ctx);
+                if (node._unlock) this.drawUnlockingNode(node, ctx, node._unlock);
+                else this.drawItem(node, ctx);
             } finally {
                 node._color = originalColor;
                 ctx.restore();
@@ -771,17 +881,14 @@ export class Graph {
             const effect = this.getRenderEffect(node);
             const celebrate = hasNodeStatusAnimation(node);
             const showRing = effect?.animation || (node._achievementState && effect?.color);
-            if ((!celebrate && !showRing) || this.isItemHidden(node)) continue;
-            const bounds = this.getNodeBounds(node);
-            if (!bounds) continue;
-            const center = {
-                x: (bounds.minX + bounds.maxX) / 2,
-                y: (bounds.minY + bounds.maxY) / 2,
-                radius: Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2
-            };
+            const burst = node._awardBurst;
+            if ((!celebrate && !showRing && !burst) || this.isItemHidden(node)) continue;
+            const center = this.getEffectCenter(node);
+            if (!center) continue;
             if (celebrate) drawNodeStatusAnimation(node, ctx, center);
             if (showRing && effect) drawNodeNeighborhoodAnimation(center, ctx, effect);
-            if (celebrate || effect?.animation) this.requestRedraw();
+            burst?.draw(ctx, center, this.viewportScale, now);
+            if (celebrate || effect?.animation || burst) this.requestRedraw();
         }
         ctx.restore();
     }
@@ -1222,6 +1329,8 @@ export abstract class Node extends GraphItemBase  {
     _statusReaction?: string;
     _statusAnimationStart = 0;
     _celebrating = false;
+    _awardBurst?: AwardBurst;
+    _unlock?: UnlockTransition;
     _pendingAwardId?: string;
     abstract _label?: Label;
     abstract _id: string;
@@ -4460,7 +4569,10 @@ export class Line extends Edge implements ILine {
 
         const scale = this._graph?.viewportScale ?? 1;
         const adaptive = Boolean(this._achievementState);
-        const color = highlight ?? this.color;
+        const unlock = this._achievementState === 'available' ? this._target?._unlock : undefined;
+        const waiting = unlock && !unlock.opening;
+        const dashed = this._isEdgeDash || waiting;
+        const color = highlight ?? (waiting ? '#90a4ae' : this.color);
         const centerX = (this.startX + this.endX) / 2;
         const centerY = (this.startY + this.endY) / 2;
         const startHead = this._startArrow instanceof TriangleArrowHead ? this._startArrow.geometry() : undefined;
@@ -4561,20 +4673,23 @@ export class Line extends Edge implements ILine {
         ctx.lineTo(end.x, end.y);
 
         // При отдалении не даём штрихам и промежуткам сливаться в одну бледную линию.
-        const minWidth = this._isEdgeDash ? 1.4 : 1.8;
+        const minWidth = dashed ? 1.4 : 1.8;
         const width = this._achievementState === 'earned'
             ? Math.max(this.lineWidth * 1.5, 3 / scale)
             : adaptive ? Math.max(this.lineWidth, minWidth / scale) : this.lineWidth;
         ctx.lineWidth = highlight && adaptive ? width + 0.6 / scale : width;
         if (color) ctx.strokeStyle = color;
-        if (this._isEdgeDash) {
+        if (dashed) {
             const unit = adaptive ? Math.max(1, 0.8 / scale) : 1;
             ctx.setLineDash([5 * unit, 3 * unit]);
         }
         ctx.stroke();
-        if (this._isEdgeDash) ctx.setLineDash([]);
+        if (dashed) ctx.setLineDash([]);
+        if (unlock?.edge === this && unlock.travel > 0 && unlock.travel < 1) {
+            drawUnlockPulse(ctx, this, start, end, unlock.travel, scale);
+        }
 
-        const headColor = highlight ?? (this._achievementState === 'locked' ? '#52677c'
+        const headColor = highlight ?? (waiting || this._achievementState === 'locked' ? '#52677c'
             : this._achievementState === 'available' ? '#b76505' : color);
         if (this._endArrow instanceof TriangleArrowHead) {
             this._endArrow.draw_canvas(ctx, headColor, endHead);
@@ -5256,7 +5371,7 @@ export class Label {
         ctx.textBaseline = 'middle';
 
         if (this._icon === 'lock') {
-            this.drawLockIcon(ctx);
+            Label.drawLockIcon(ctx);
             ctx.restore();
             return;
         }
@@ -5304,7 +5419,7 @@ export class Label {
         ctx.restore();
     }
 
-    private drawLockIcon(ctx: CanvasRenderingContext2D): void {
+    static drawLockIcon(ctx: CanvasRenderingContext2D, opening = 0): void {
         const width = 24;
         const bodyHeight = 16;
         const bodyTop = -1;
@@ -5315,12 +5430,17 @@ export class Label {
         ctx.strokeStyle = '#455a64';
         ctx.fillStyle = '#455a64';
 
+        ctx.save();
+        ctx.translate(-shackleRadius, bodyTop + 4);
+        ctx.rotate(-opening * Math.PI / 3);
+        ctx.translate(shackleRadius, -bodyTop - 4);
         ctx.beginPath();
         ctx.arc(0, bodyTop, shackleRadius, Math.PI, 0, false);
         ctx.lineTo(shackleRadius, bodyTop + 4);
         ctx.moveTo(-shackleRadius, bodyTop);
         ctx.lineTo(-shackleRadius, bodyTop + 4);
         ctx.stroke();
+        ctx.restore();
 
         ctx.fillRect(-width / 2, bodyTop + 3, width, bodyHeight);
         ctx.strokeRect(-width / 2, bodyTop + 3, width, bodyHeight);
