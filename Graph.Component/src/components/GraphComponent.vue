@@ -1,10 +1,14 @@
 ﻿<template>
-    <div class="graph-container" :class="{ 'graph-fullscreen': fullscreen }"
+    <div class="graph-container" :class="{ 'graph-fullscreen': fullscreen, 'graph-dark': dark }"
          @click="hideContextMenu" @keydown.esc="!fullscreen && clearFocus()">
+        <Teleport v-if="displayTarget" :to="displayTarget" :disabled="fullscreen">
+            <AchievementDisplayControls :view="view" :dark="dark" :show-theme="!appTheme || fullscreen" :class="{ 'graph-dark': dark }"
+                @select="selectView" @theme="toggleTheme"/>
+        </Teleport>
         <Teleport v-if="showAnalysisControls || showViewportControls" :to="controlsTarget || 'body'"
                   :disabled="!controlsTarget || fullscreen">
-            <div class="graph-tools" @keydown="onViewportKey" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
-                <template v-if="showAnalysisControls">
+            <div class="graph-tools" :class="{ 'graph-dark': dark }" @keydown="onViewportKey" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
+                <template v-if="showAnalysisControls && view === 'tree'">
                     <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
                         <button v-for="mode in modes" :key="mode.id" type="button"
                                 :aria-pressed="analysisMode === mode.id"
@@ -19,10 +23,14 @@
                 </template>
                 <GraphViewportControls v-if="showViewportControls && graph"
                     :scale="viewportScale" :min-scale="graph.minScale" :max-scale="graph.maxScale"
-                    :fullscreen="fullscreen" @zoom="zoomFromCenter" @fit="fitGraphToCanvas" @fullscreen="toggleFullscreen"/>
+                    :fullscreen="fullscreen" :show-zoom="view === 'tree'" @zoom="zoomFromCenter" @fit="fitGraphToCanvas" @fullscreen="toggleFullscreen"/>
             </div>
         </Teleport>
-        <div ref="surface" :class="{ 'graph-surface': showViewportControls }"
+        <div v-if="view !== 'tree' && graph" class="collection-viewport">
+            <AchievementCollection :key="view" :nodes="graph._nodes" :view="view" :rarity-labels="rarityLabels"
+                                   @locate="locateAchievement"/>
+        </div>
+        <div v-show="view === 'tree'" ref="surface" :class="{ 'graph-surface': showViewportControls }"
              :style="showViewportControls && !fullscreen ? { aspectRatio: (width || xmlCanvasWidth) + ' / ' + (height || xmlCanvasHeight) } : undefined">
             <canvas class="graph" ref="graphCanvas" tabindex="0"
                     aria-label="Граф достижений. Колесо прокручивает граф, левая кнопка мыши перемещает его. Плюс и минус меняют масштаб, ноль вписывает граф."
@@ -60,6 +68,9 @@
     import { getAchievementIcon } from './achievementIcons';
     import { AwardBurst, type EffectCenter } from './GraphEffects';
     import GraphViewportControls from './GraphViewportControls.vue';
+    import AchievementCollection from './AchievementCollection.vue';
+    import AchievementDisplayControls from './AchievementDisplayControls.vue';
+    import { displayPreferences, readPreference, storePreference, type AchievementView } from './graphPreferences';
     import * as Dialect from './Dialect';
     import { parseNeighborhoodDialect, type NeighborhoodDialectConfig } from './DialectNeighborhood';
     import { NeighborhoodAutomaton } from './NeighborhoodAutomaton';
@@ -85,8 +96,8 @@
 
     export default defineComponent({
         name: 'GraphComponent',
-        components: { GraphViewportControls },
-        emits: ['award-viewed'],
+        components: { GraphViewportControls, AchievementCollection, AchievementDisplayControls },
+        emits: ['award-viewed', 'toggle-theme'],
 
         props: {
             filePath: String as PropType<string | undefined>,
@@ -101,6 +112,10 @@
             showViewportControls: Boolean,
             enableNeighbors: { type: Boolean, default: true },
             controlsTarget: String,
+            displayTarget: String,
+            appTheme: String as PropType<'dark' | 'light'>,
+            preferencesKey: String,
+            cameraKey: String,
             editable: Boolean,
             celebrateUpdates: Boolean,
             targetAwardId: String,
@@ -130,6 +145,8 @@
 
         data() {
             return {
+                ...displayPreferences(this.displayTarget ? this.preferencesKey : undefined, this.targetAwardId, this.appTheme),
+                cameraTimer: null as number | null,
                 graph: null as any,
                 fullscreen: false,
                 viewportScale: 1,
@@ -169,6 +186,7 @@
 
         mounted() {
             this.containerRef = this.$el as HTMLElement;
+            if (this.cameraKey) window.addEventListener('pagehide', this.flushCamera);
             if (this.dialectData) this.setDialect(this.dialectData);
             this.prepareEmptyCanvas();
             if (this.xmlData) this.loadGraphFromXml(this.xmlData);
@@ -183,6 +201,8 @@
         },
 
         beforeUnmount() {
+            this.flushCamera();
+            window.removeEventListener('pagehide', this.flushCamera);
             this.resizeObserver?.disconnect();
             document.removeEventListener('fullscreenchange', this.onFullscreenChange);
             document.removeEventListener('keydown', this.onFullscreenKey, true);
@@ -190,6 +210,61 @@
         },
 
         methods: {
+            selectView(view: AchievementView): void {
+                if (this.view === view) return;
+                this.endPan();
+                this.tooltip = null;
+                this.hideContextMenu();
+                this.view = view;
+                storePreference(this.preferencesKey, this.appTheme ? { view } : { view, dark: this.dark });
+                if (!this.graph) return;
+                this.graph.hovered = null;
+                this.graph.suspended = view !== 'tree';
+                if (view === 'tree') this.$nextTick(() => {
+                    this.handleCanvasSizeChange();
+                    this.graph?.requestRedraw();
+                });
+            },
+
+            async locateAchievement(id: string): Promise<void> {
+                this.selectView('tree');
+                await this.$nextTick();
+                const node = this.graph?.getNode(id);
+                if (!node) return;
+                this.flushCamera();
+                this.analysisMode = 'normal';
+                this.graph.clicked = null;
+                this.focusId = id;
+                this.refreshEffects();
+                this.graph.centerOnNode(node);
+                this.viewportScale = this.graph.viewportScale;
+                this.graphCanvas?.focus({ preventScroll: true });
+                if (!this.fullscreen) this.graphCanvas?.scrollIntoView?.({ block: 'center' });
+            },
+
+            toggleTheme(): void {
+                if (this.appTheme) {
+                    this.$emit('toggle-theme');
+                    return;
+                }
+                this.dark = !this.dark;
+                const { view } = displayPreferences(this.preferencesKey);
+                storePreference(this.preferencesKey, { view, dark: this.dark });
+            },
+
+            scheduleCameraSave(): void {
+                if (!this.cameraKey) return;
+                if (this.cameraTimer !== null) window.clearTimeout(this.cameraTimer);
+                this.cameraTimer = window.setTimeout(this.flushCamera, 150);
+            },
+
+            flushCamera(): void {
+                if (this.cameraTimer === null) return;
+                window.clearTimeout(this.cameraTimer);
+                this.cameraTimer = null;
+                storePreference(this.cameraKey, this.graph?.getCamera());
+            },
+
             // ==================== PUBLIC ====================
 
             async loadGraphFromXml(xmlData: string): Promise<void> {
@@ -423,6 +498,7 @@
                 this.tooltip = null;
                 this.graph.fitViewportToNodes(canvas.width, canvas.height);
                 this.viewportScale = this.graph.viewportScale;
+                this.scheduleCameraSave();
             },
 
             zoomFromCenter(factor: number): void {
@@ -436,10 +512,11 @@
                 this.graph.hovered = null;
                 this.graph.zoomAt(x, y, factor);
                 this.viewportScale = this.graph.viewportScale;
+                this.scheduleCameraSave();
             },
 
             onViewportKey(event: KeyboardEvent): void {
-                if (!this.graph || event.altKey || event.isComposing || event.defaultPrevented) return;
+                if (!this.graph || this.view !== 'tree' || event.altKey || event.isComposing || event.defaultPrevented) return;
                 const key = event.key;
                 if (!['+', '=', '-', '0'].includes(key)) return;
                 event.preventDefault();
@@ -452,6 +529,7 @@
                 this.hideContextMenu();
                 this.graph.hovered = null;
                 this.graph.panBy(dx, dy);
+                this.scheduleCameraSave();
             },
 
             scrollGraph(event: WheelEvent): void {
@@ -548,7 +626,7 @@
             // Обработчик изменения размеров
             handleCanvasSizeChange(): void {
                 const canvas = this.graphCanvas;
-                if (!canvas || !this.graph) return;
+                if (!canvas || !this.graph || this.view !== 'tree') return;
 
                 const width = canvas.width;
                 const height = canvas.height;
@@ -802,6 +880,7 @@
                 if (xmlDoc.documentElement.tagName !== 'graph' || xmlDoc.querySelector('parsererror')) {
                     throw new Error('Ожидается XML с корневым элементом graph');
                 }
+                this.flushCamera();
                 this.resetInteractiveState();
                 const size = xmlDoc.getElementsByTagName('canvas')[0];
                 this.xmlCanvasWidth = this.readIntegerAttribute(size, ['width'], 800);
@@ -828,6 +907,8 @@
                     this.setupSelectionConstraints();
                 }
 
+                this.graph.darkTheme = this.dark;
+                this.graph.suspended = this.view !== 'tree';
                 this.initializeDialect(xmlDoc);
 
                 const customDescriptions = this.loadCustomDescriptions(xmlDoc);
@@ -853,12 +934,14 @@
                     const rect = canvas.getBoundingClientRect();
                     if (center) this.$nextTick(() => this.positionTooltip(rect.left + center.x, rect.top + center.y));
                 };
-                this.fitGraphToCanvas();
+                this.graph.fitViewportToNodes(canvas.width, canvas.height);
                 const target = this.graph.getNode(this.focusId);
                 if (target && this.analysisMode === 'normal') {
                     this.graph.centerOnNode(target);
-                    this.viewportScale = this.graph.viewportScale;
+                } else {
+                    this.graph.restoreCamera(readPreference<Graph.GraphCamera>(this.cameraKey));
                 }
+                this.viewportScale = this.graph.viewportScale;
                 this.setupEnhancedClickHandlers();
                 this.setupEventListeners();
             },
@@ -1644,8 +1727,16 @@
             }
         },
         watch: {
+            appTheme(theme: string) {
+                this.dark = theme === 'dark';
+            },
+            dark(enabled: boolean) {
+                if (!this.graph) return;
+                this.graph.darkTheme = enabled;
+                this.graph.requestRedraw();
+            },
             fullscreen() {
-                this.$nextTick(() => this.graphCanvas?.focus({ preventScroll: true }));
+                if (this.view === 'tree') this.$nextTick(() => this.graphCanvas?.focus({ preventScroll: true }));
             },
             enableNeighbors(enabled: boolean) {
                 if (!enabled && this.analysisMode === 'neighbors') this.setAnalysisMode('normal');
@@ -1720,9 +1811,27 @@
 </script>
 
 <style scoped>
+    .graph-dark {
+        --panel: #1c2a3e;
+        --border: #41536b;
+        --text: #e6eefb;
+        --muted: #becde0;
+        --hover: #243650;
+        --active: #25446e;
+        --accent: #a7d2ff;
+        color: var(--text);
+    }
+
+    .graph-container.graph-dark { background: #101927; }
+    .graph-dark .graph { background-color: #101927 !important; }
+    .graph-dark .graph-tooltip { background: #243650; border: 1px solid var(--border); }
+    .collection-viewport { width: 100%; }
+    .graph-dark .collection-viewport { padding: 0 16px; }
+    .graph-fullscreen .collection-viewport { flex: 1; min-height: 0; overflow-y: auto; }
+    .graph-fullscreen > .display-controls { align-self: flex-end; margin-bottom: 10px; }
     .graph {
         background: #f5f5f5;
-        cursor: grab;
+        cursor: default;
         user-select: none;
     }
 
@@ -1796,22 +1905,22 @@
         cursor: pointer;
         font: inherit;
         font-size: 14px;
-        background: white;
-        color: #32425a;
-        border: 1px solid #c8d1df;
+        background: var(--panel, white);
+        color: var(--text, #32425a);
+        border: 1px solid var(--border, #c8d1df);
         border-radius: 5px;
         padding: 5px 10px;
     }
 
     .graph-modes button[aria-pressed="true"] {
-        background: #e7f1ff;
-        color: #094fae;
+        background: var(--active, #e7f1ff);
+        color: var(--accent, #094fae);
         border-color: #6094d9;
     }
 
     .graph-hint {
         font-size: 14px;
-        color: #526173;
+        color: var(--muted, #526173);
     }
 
     .graph-context-menu {
@@ -1851,17 +1960,17 @@
     }
 
     .graph-tooltip-heading strong { font-size: 15px; margin: 0; min-width: 0; }
-    .graph-rarity {
+    :deep(.graph-rarity) {
         border-radius: 6px;
         padding: 2px 7px;
         font-size: 12px;
         font-weight: 600;
     }
 
-    .graph-rarity[data-rarity="common"] { color: #475569; background: #e5ebf2; }
-    .graph-rarity[data-rarity="rare"] { color: #1259aa; background: #dcedff; }
-    .graph-rarity[data-rarity="epic"] { color: #7232a8; background: #f0e2ff; }
-    .graph-rarity[data-rarity="legendary"] { color: #914e05; background: #ffedc1; }
+    :deep(.graph-rarity[data-rarity="common"]) { color: #475569; background: #e5ebf2; }
+    :deep(.graph-rarity[data-rarity="rare"]) { color: #1259aa; background: #dcedff; }
+    :deep(.graph-rarity[data-rarity="epic"]) { color: #7232a8; background: #f0e2ff; }
+    :deep(.graph-rarity[data-rarity="legendary"]) { color: #914e05; background: #ffedc1; }
 
     .graph-tooltip .locked { color: #cfd8dc; }
     .graph-tooltip .earned { color: #91e6b2; }

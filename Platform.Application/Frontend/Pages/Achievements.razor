@@ -56,19 +56,21 @@ else
         </p>
     }
 
+    <section class="achievement-workspace" aria-label="Достижения курса">
     <div class="achievement-legend mb-3">
         <div class="legend-item">
             <span class="legend-dot legend-earned"></span>
-            <span>Заработанная ачивка</span>
+            <span>Получено</span>
         </div>
         <div class="legend-item">
             <span class="legend-dot legend-available"></span>
-            <span>Доступная для получения</span>
+            <span>Доступно</span>
         </div>
         <div class="legend-item">
             <span class="legend-dot legend-locked"></span>
-            <span>Недоступная ачивка</span>
+            <span>Заблокировано</span>
         </div>
+        <div id="achievement-display-controls"></div>
     </div>
 
     <div class="d-flex flex-wrap align-items-start gap-2">
@@ -92,7 +94,9 @@ else
         <div class="alert alert-danger py-2">@_graphError</div>
     }
 
-    <div id="@_graphElementId" class="achievement-graph-host" data-controls-target="#achievement-graph-controls"></div>
+    <div id="@_graphElementId" class="achievement-graph-host" data-controls-target="#achievement-graph-controls"
+         data-display-target="#achievement-display-controls" data-student-id="@_studentId"></div>
+    </section>
 }
 
 @code {
@@ -106,6 +110,7 @@ else
 
     private bool _isLoading = true;
     private bool _isAuthenticated;
+    private Guid _studentId;
     private IReadOnlyList<CourseDto>? _courses;
     private Guid _selectedCourseId;
     private int _selectedYear;
@@ -161,6 +166,7 @@ else
             }
 
             _isAuthenticated = true;
+            _studentId = studentId;
             _courses = await StudentCourseService.GetCoursesAsync(studentId);
             if (_courses.Count > 0) SelectCourse();
         }

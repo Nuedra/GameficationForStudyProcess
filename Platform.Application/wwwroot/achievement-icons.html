@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="js/appTheme.js"></script>
     <title>Иконки достижений · NIR</title>
     <style>
         * { box-sizing: border-box }
@@ -29,11 +30,13 @@
         @media (max-width: 560px) { ul { grid-template-columns: repeat(2,minmax(0,1fr)) }
             main { padding: 24px 12px } button { padding: 9px } }
     </style>
+    <link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
 <main id="catalog">
     <header>
         <h1>Иконки достижений</h1>
+        <button type="button" class="app-theme-toggle" aria-label="Тёмная тема" title="Сменить тему"></button>
         <nav aria-label="Цвет вершины">
             <button v-for="(color, label) in colors" :key="label" :style="{ '--color': color }"
                     :aria-pressed="status === label" @click="status = label">{{ label }}</button>

@@ -2,6 +2,12 @@
     const mountedApps = new Map();
     let csrfToken = null;
 
+    window.addEventListener('nir-theme-change', () => {
+        for (const { props } of mountedApps.values()) {
+            if (props.value) props.value = { ...props.value, appTheme: document.documentElement.dataset.theme };
+        }
+    });
+
     // Blazor может удалить контейнер при переходе на другую страницу.
     const observer = new MutationObserver(() => {
         for (const [id, entry] of mountedApps) {
@@ -51,10 +57,12 @@
             ? Math.round(height * effectiveWidth / width)
             : Math.round(effectiveWidth * 0.62);
 
+        const studentId = container.dataset.studentId;
+        const preferencesKey = studentId ? `nir:achievements:${studentId}` : undefined;
         let entry = mountedApps.get(elementId);
-        if (!entry || entry.container !== container || entry.courseId !== courseId || entry.year !== year) {
+        if (!entry || entry.container !== container || entry.courseId !== courseId || entry.year !== year || entry.studentId !== studentId) {
             unmount(elementId);
-            entry = { container, courseId, year, props: window.Vue.shallowRef(null), app: null };
+            entry = { container, studentId, courseId, year, props: window.Vue.shallowRef(null), app: null };
             mountedApps.set(elementId, entry);
             observer.observe(document.body, { childList: true, subtree: true });
         }
@@ -97,6 +105,11 @@
                 enableNeighbors: false,
                 vertexClickMode: 'none',
                 controlsTarget: container.dataset.controlsTarget,
+                displayTarget: container.dataset.displayTarget,
+                appTheme: document.documentElement.dataset.theme,
+                onToggleTheme: window.nirTheme?.toggle,
+                preferencesKey,
+                cameraKey: preferencesKey && `${preferencesKey}:camera:${courseId}:${year}`,
                 onAwardViewed(awardId) {
                     graphLibrary.markAwardViewed(courseId, year, awardId)
                         .catch(error => console.warn('Не удалось сохранить просмотр достижения.', error));

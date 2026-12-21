@@ -7,6 +7,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8" />
+    <script src="~/js/appTheme.js" asp-append-version="true" data-user-id="@(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value)"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="~/" />
     <link rel="stylesheet" href="css/bootstrap/bootstrap.min.css" />
@@ -15,6 +16,7 @@
     <link href="Platform.Application.styles.css" rel="stylesheet" />
     <link rel="icon" type="image/png" href="favicon.png"/>
     <component type="typeof(HeadOutlet)" render-mode="ServerPrerendered" />
+    <link href="~/css/theme.css" rel="stylesheet" asp-append-version="true" />
 </head>
 <body>
     <component type="typeof(App)" render-mode="ServerPrerendered" />

@@ -9,6 +9,7 @@
 
     <main>
         <div class="top-row px-4 d-flex align-items-center justify-content-end gap-3">
+            <button type="button" class="app-theme-toggle" aria-label="Тёмная тема" title="Сменить тему"></button>
             <AuthorizeView>
                 <Authorized Context="authenticationState">
                     @if (authenticationState.User.IsInRole("student") && authenticationState.User.TryGetUserId(out var studentId))

@@ -390,8 +390,15 @@ export class SelectionManager {
     }
 }
 
-// TODO _selectionManager initial constrains
+export interface GraphCamera {
+    x: number;
+    y: number;
+    zoom: number;
+}
+
 export class Graph {
+    darkTheme = false;
+    suspended = false;
     // Основные поля
     _dialect: string = "base"
     _nodes: Node[] = [];
@@ -549,13 +556,25 @@ export class Graph {
 
     resizeViewport(oldWidth: number, oldHeight: number): void {
         if (!this._canvas) return;
-        const center = this.screenToGraph(oldWidth / 2, oldHeight / 2);
-        const zoom = this._scale / this.fitScale;
+        const camera = this.getCamera(oldWidth, oldHeight);
+        this.fitViewportToNodes();
+        this.restoreCamera(camera);
+    }
+
+    getCamera(width = this._canvas?.width, height = this._canvas?.height): GraphCamera | undefined {
+        if (!width || !height) return;
+        return { ...this.screenToGraph(width / 2, height / 2), zoom: this._scale / this.fitScale };
+    }
+
+    restoreCamera(camera?: GraphCamera): void {
+        if (!this._canvas || !camera || !Number.isFinite(camera.x) || !Number.isFinite(camera.y) ||
+            !Number.isFinite(camera.zoom) || camera.zoom <= 0) return;
         const { width, height } = this._canvas;
-        this.fitViewportToNodes(width, height);
-        this._scale = Math.min(this.maxScale, Math.max(this.minScale, this.fitScale * zoom));
-        this._offsetX = width / 2 - center.x * this._scale;
-        this._offsetY = height / 2 - center.y * this._scale;
+        this._scale = Math.min(this.maxScale, Math.max(this.minScale, this.fitScale * camera.zoom));
+        this._offsetX = width / 2 - camera.x * this._scale;
+        this._offsetY = height / 2 - camera.y * this._scale;
+        this.keepGraphInView();
+        this.requestRedraw();
     }
 
     private getNodesBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
@@ -727,10 +746,10 @@ export class Graph {
     }
 
     requestRedraw(): void {
-        if (this.frameId !== null || !this._ctx) return;
+        if (this.frameId !== null || !this._ctx || this.suspended) return;
         this.frameId = requestAnimationFrame(() => {
             this.frameId = null;
-            if (this._ctx) this.draw_all_canvas(this._ctx);
+            if (this._ctx && !this.suspended) this.draw_all_canvas(this._ctx);
         });
     }
 
@@ -4635,7 +4654,10 @@ export class Line extends Edge implements ILine {
         const unlock = this._achievementState === 'available' ? this._target?._unlock : undefined;
         const waiting = unlock && !unlock.opening;
         const dashed = this._isEdgeDash || waiting;
-        const color = highlight ?? (waiting ? '#90a4ae' : this.color);
+        const dark = adaptive && this._graph?.darkTheme;
+        const locked = waiting || this._achievementState === 'locked';
+        const darkColor = locked ? '#91a5bd' : this._achievementState === 'earned' ? '#57d88a' : '#ffc250';
+        const color = highlight ?? (dark ? darkColor : waiting ? '#90a4ae' : this.color);
         const centerX = (this.startX + this.endX) / 2;
         const centerY = (this.startY + this.endY) / 2;
         const startHead = this._startArrow instanceof TriangleArrowHead ? this._startArrow.geometry() : undefined;
@@ -4753,8 +4775,8 @@ export class Line extends Edge implements ILine {
             drawEdgePulse(ctx, this, start, end, unlock.travel, scale);
         }
 
-        const headColor = highlight ?? (waiting || this._achievementState === 'locked' ? '#52677c'
-            : this._achievementState === 'available' ? '#b76505' : color);
+        const lightHead = locked ? '#52677c' : this._achievementState === 'available' ? '#b76505' : color;
+        const headColor = highlight ?? (dark ? color : lightHead);
         if (this._endArrow instanceof TriangleArrowHead) {
             this._endArrow.draw_canvas(ctx, headColor, endHead);
         } else {
@@ -4770,11 +4792,11 @@ export class Line extends Edge implements ILine {
     }
 
     draw_hovered(ctx: CanvasRenderingContext2D) {
-        this.draw_canvas(ctx, this._achievementState ? '#2265b1' : 'gold');
+        this.draw_canvas(ctx, this._achievementState ? (this._graph?.darkTheme ? '#83c9ff' : '#2265b1') : 'gold');
     }
 
     draw_clicked(ctx: CanvasRenderingContext2D) {
-        this.draw_canvas(ctx, this._achievementState ? '#184a91' : '#b57281');
+        this.draw_canvas(ctx, this._achievementState ? (this._graph?.darkTheme ? '#62b4ff' : '#184a91') : '#b57281');
     }
 
     is_inside(mouseX: number, mouseY: number): boolean {
