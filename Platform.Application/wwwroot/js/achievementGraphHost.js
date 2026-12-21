@@ -93,6 +93,7 @@
                 width: effectiveWidth,
                 height: effectiveHeight,
                 showAnalysisControls: true,
+                showViewportControls: true,
                 enableNeighbors: false,
                 vertexClickMode: 'none',
                 controlsTarget: container.dataset.controlsTarget,

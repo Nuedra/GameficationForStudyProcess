@@ -152,6 +152,99 @@ describe('GraphComponent', () => {
         expect(vm.graph._offsetY).toBeCloseTo(50);
     });
 
+    it('zooms around the center, follows the wheel and fits the entire graph', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
+        const graph = (wrapper.vm as any).graph;
+        const center = graph.screenToGraph(210, 130);
+        const zoomIn = wrapper.get('[aria-label="Увеличить"]');
+        await zoomIn.trigger('click');
+        expect(wrapper.get('.scale').text()).toBe('125%');
+        expect(graph.screenToGraph(210, 130)).toEqual(center);
+        await wrapper.get('[aria-label="Уменьшить"]').trigger('click');
+        expect(wrapper.get('.scale').text()).toBe('100%');
+        wrapper.get('canvas').element.dispatchEvent(new WheelEvent('wheel', { clientX: 127, clientY: 130, deltaY: -10 }));
+        await nextTick();
+        expect(wrapper.get('.scale').text()).toBe('110%');
+        for (let i = 0; i < 8; i++) await zoomIn.trigger('click');
+        expect(zoomIn.attributes('disabled')).toBeDefined();
+        graph.panBy(60, 10);
+        await wrapper.get('[aria-label="Вписать граф"]').trigger('click');
+        expect(wrapper.get('.scale').text()).toBe('100%');
+        expect(graph.screenToGraph(210, 130)).toEqual(center);
+        wrapper.unmount();
+    });
+
+    it('fits a large tree below 20% and preserves its visible center across resizes', async () => {
+        const xml = achievementGraphXml.replace('x="180"', 'x="3180"');
+        const wrapper = await mountGraph(xml, { showViewportControls: true });
+        const graph = (wrapper.vm as any).graph;
+        const fit = graph.viewportScale;
+        expect(fit).toBeLessThan(0.2);
+        await wrapper.get('[aria-label="Увеличить"]').trigger('click');
+        graph.panBy(60, -35);
+        const center = graph.screenToGraph(210, 130);
+        await wrapper.setProps({ width: 840, height: 520 });
+        expect(graph.screenToGraph(420, 260).x).toBeCloseTo(center.x);
+        expect(graph.screenToGraph(420, 260).y).toBeCloseTo(center.y);
+        expect(graph.viewportScale).toBeCloseTo(fit * 2 * 1.25);
+        wrapper.unmount();
+    });
+
+    it('moves the toolbar into fullscreen and returns it on Escape without losing analysis', async () => {
+        const toolbar = document.createElement('div');
+        toolbar.id = 'viewport-toolbar';
+        document.body.append(toolbar);
+        const wrapper = await mountGraph(achievementGraphXml, {
+            showViewportControls: true, showAnalysisControls: true, enableNeighbors: false,
+            controlsTarget: '#viewport-toolbar'
+        });
+        toolbar.querySelectorAll('button')[1].click();
+        await wrapper.get('canvas').trigger('click', { clientX: 127, clientY: 130 });
+        const graph = (wrapper.vm as any).graph;
+        toolbar.querySelector<HTMLButtonElement>('[aria-label="На весь экран"]')!.click();
+        await nextTick();
+        expect(wrapper.classes()).toContain('graph-fullscreen');
+        expect(toolbar.querySelector('.graph-tools')).toBeNull();
+        await wrapper.get('[aria-label="Выйти из полноэкранного режима"]').trigger('keydown', { key: 'Escape' });
+        expect(wrapper.classes()).not.toContain('graph-fullscreen');
+        expect(toolbar.querySelector('[aria-pressed="true"]')?.textContent).toBe('Достижимость');
+        expect(graph.getRenderEffect(graph.getNode('earned-node')).color).toBe('#8055cc');
+        wrapper.unmount();
+        toolbar.remove();
+    });
+
+    it.each(['earned', 'available', 'locked'])('hides the node tooltip when moving to a %s edge', async state => {
+        const xml = achievementGraphXml.replace('state="available"', `state="${state}"`);
+        const wrapper = await mountGraph(xml);
+        const canvas = wrapper.get('canvas');
+        await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Старт');
+        await canvas.trigger('mousemove', { clientX: 180, clientY: 130 });
+        expect((wrapper.vm as any).graph.hovered._id).toBe('available-edge');
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it('renders earned links as solid green arrows without a tooltip after refresh', async () => {
+        const wrapper = await mountGraph();
+        const xml = refreshedAchievementGraphXml.replace('id="available-edge"', 'id="available-edge" endArrow=">"')
+            .replace('isEdgeDash="false"', 'isEdgeDash="true"');
+        await wrapper.setProps({ xmlData: xml });
+        const graph = (wrapper.vm as any).graph;
+        const edge = graph.getEdge('available-edge');
+        expect(edge._isEdgeDash).toBe(false);
+        const context = getLatestCanvasContext();
+        graph.zoomAt(180, 130, 0.5);
+        context.calls.length = 0;
+        edge.draw_canvas(context);
+        expect(context.calls).toContainEqual({ name: 'set:strokeStyle', args: ['#2e7d32'] });
+        expect(context.calls).toContainEqual({ name: 'set:fillStyle', args: ['#2e7d32'] });
+        expect(context.calls).toContainEqual({ name: 'set:lineWidth', args: [6] });
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 180, clientY: 130 });
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
     it('keeps NIR arrows readable when zoomed out and clear of the highlighted node', async () => {
         const xml = achievementGraphXml.replace('id="available-edge"', 'id="available-edge" endArrow=">"');
         const wrapper = await mountGraph(xml, { showAnalysisControls: true });

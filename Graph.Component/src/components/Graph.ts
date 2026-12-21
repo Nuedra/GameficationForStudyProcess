@@ -405,6 +405,12 @@ export class Graph {
     private _canvas: HTMLCanvasElement | null = null;
     private _ctx: CanvasRenderingContext2D | null = null;
     private _scale = 1;
+    private fitScale = 1;
+    readonly maxScale = 4;
+
+    get minScale(): number {
+        return Math.min(0.2, this.fitScale);
+    }
     private _offsetX = 0;
     private _offsetY = 0;
 
@@ -475,7 +481,7 @@ export class Graph {
     }
 
     zoomAt(screenX: number, screenY: number, factor: number): void {
-        const nextScale = Math.min(4, Math.max(0.2, this._scale * factor));
+        const nextScale = Math.min(this.maxScale, Math.max(this.minScale, this._scale * factor));
         const graphX = (screenX - this._offsetX) / this._scale;
         const graphY = (screenY - this._offsetY) / this._scale;
 
@@ -515,10 +521,21 @@ export class Graph {
         const centerX = (bounds.minX + bounds.maxX) / 2;
         const centerY = (bounds.minY + bounds.maxY) / 2;
 
-        this._scale = Math.min(4, Math.max(0.2, fitScale));
+        this._scale = this.fitScale = fitScale;
         this._offsetX = width / 2 - centerX * this._scale;
         this._offsetY = height / 2 - centerY * this._scale;
         this.requestRedraw();
+    }
+
+    resizeViewport(oldWidth: number, oldHeight: number): void {
+        if (!this._canvas) return;
+        const center = this.screenToGraph(oldWidth / 2, oldHeight / 2);
+        const zoom = this._scale / this.fitScale;
+        const { width, height } = this._canvas;
+        this.fitViewportToNodes(width, height);
+        this._scale = Math.min(this.maxScale, Math.max(this.minScale, this.fitScale * zoom));
+        this._offsetX = width / 2 - center.x * this._scale;
+        this._offsetY = height / 2 - center.y * this._scale;
     }
 
     private getNodesBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
@@ -4544,7 +4561,10 @@ export class Line extends Edge implements ILine {
         ctx.lineTo(end.x, end.y);
 
         // При отдалении не даём штрихам и промежуткам сливаться в одну бледную линию.
-        const width = adaptive ? Math.max(this.lineWidth, (this._isEdgeDash ? 1.4 : 1.8) / scale) : this.lineWidth;
+        const minWidth = this._isEdgeDash ? 1.4 : 1.8;
+        const width = this._achievementState === 'earned'
+            ? Math.max(this.lineWidth * 1.5, 3 / scale)
+            : adaptive ? Math.max(this.lineWidth, minWidth / scale) : this.lineWidth;
         ctx.lineWidth = highlight && adaptive ? width + 0.6 / scale : width;
         if (color) ctx.strokeStyle = color;
         if (this._isEdgeDash) {

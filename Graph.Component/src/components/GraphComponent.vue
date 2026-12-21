@@ -1,23 +1,31 @@
 ﻿<template>
-    <div class="graph-container" @click="hideContextMenu" @keydown.esc="clearFocus()">
-        <Teleport v-if="showAnalysisControls" :to="controlsTarget || 'body'" :disabled="!controlsTarget">
-            <div class="graph-tools" @keydown.esc.stop="clearFocus()" @click="hideContextMenu">
-                <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
-                    <button v-for="mode in modes" :key="mode.id" type="button"
-                            :aria-pressed="analysisMode === mode.id"
-                            @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
-                </div>
-                <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
-                    <button type="button" @click="clearFocus()">Показать всё дерево</button>
-                </div>
-                <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
-                    {{ analysisHint }}
-                </span>
+    <div class="graph-container" :class="{ 'graph-fullscreen': fullscreen }"
+         @click="hideContextMenu" @keydown.esc="!fullscreen && clearFocus()">
+        <Teleport v-if="showAnalysisControls || showViewportControls" :to="controlsTarget || 'body'"
+                  :disabled="!controlsTarget || fullscreen">
+            <div class="graph-tools" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
+                <template v-if="showAnalysisControls">
+                    <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
+                        <button v-for="mode in modes" :key="mode.id" type="button"
+                                :aria-pressed="analysisMode === mode.id"
+                                @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
+                    </div>
+                    <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
+                        <button type="button" @click="clearFocus()">Показать всё дерево</button>
+                    </div>
+                    <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
+                        {{ analysisHint }}
+                    </span>
+                </template>
+                <GraphViewportControls v-if="showViewportControls && graph"
+                    :scale="viewportScale" :min-scale="graph.minScale" :max-scale="graph.maxScale"
+                    :fullscreen="fullscreen" @zoom="zoomFromCenter" @fit="fitGraphToCanvas" @fullscreen="toggleFullscreen"/>
             </div>
         </Teleport>
-        <canvas class="graph" 
-                ref="graphCanvas">
-        </canvas>
+        <div ref="surface" :class="{ 'graph-surface': showViewportControls }"
+             :style="showViewportControls && !fullscreen ? { aspectRatio: (width || xmlCanvasWidth) + ' / ' + (height || xmlCanvasHeight) } : undefined">
+            <canvas class="graph" ref="graphCanvas"></canvas>
+        </div>
         <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
             <div v-if="tooltip.title || tooltip.rarity" class="graph-tooltip-heading">
                 <strong v-if="tooltip.title">{{ tooltip.title }}</strong>
@@ -44,6 +52,7 @@
 <script lang="ts">
     import { defineComponent, markRaw, ref, PropType } from 'vue';
     import * as Graph from './Graph';
+    import GraphViewportControls from './GraphViewportControls.vue';
     import * as Dialect from './Dialect';
     import { parseNeighborhoodDialect, type NeighborhoodDialectConfig } from './DialectNeighborhood';
     import { NeighborhoodAutomaton } from './NeighborhoodAutomaton';
@@ -68,6 +77,7 @@
 
     export default defineComponent({
         name: 'GraphComponent',
+        components: { GraphViewportControls },
         emits: ['award-viewed'],
 
         props: {
@@ -80,6 +90,7 @@
                 validator: (value: string) => ['sticky', 'toggle', 'none'].includes(value)
             },
             showAnalysisControls: Boolean,
+            showViewportControls: Boolean,
             enableNeighbors: { type: Boolean, default: true },
             controlsTarget: String,
             editable: Boolean,
@@ -98,6 +109,7 @@
         setup() {
             return {
                 graphCanvas: ref<HTMLCanvasElement | null>(null),
+                surface: ref<HTMLDivElement | null>(null),
                 tooltipRef: ref<HTMLDivElement | null>(null),
                 rarityLabels: new Map([
                     ['common', 'Обычное'],
@@ -111,6 +123,9 @@
         data() {
             return {
                 graph: null as any,
+                fullscreen: false,
+                viewportScale: 1,
+                resizeObserver: null as ResizeObserver | null,
                 dialect: null as Dialect.Dialect | null,
                 neighborhoodDialect: null as NeighborhoodDialectConfig | null,
                 analysisMode: 'normal' as AnalysisMode,
@@ -149,9 +164,20 @@
             if (this.dialectData) this.setDialect(this.dialectData);
             this.prepareEmptyCanvas();
             if (this.xmlData) this.loadGraphFromXml(this.xmlData);
+            if (this.showViewportControls && this.surface) {
+                if (typeof ResizeObserver !== 'undefined') {
+                    this.resizeObserver = markRaw(new ResizeObserver(() => this.handleCanvasSizeChange()));
+                    this.resizeObserver.observe(this.surface);
+                }
+                document.addEventListener('fullscreenchange', this.onFullscreenChange);
+                document.addEventListener('keydown', this.onFullscreenKey, true);
+            }
         },
 
         beforeUnmount() {
+            this.resizeObserver?.disconnect();
+            document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+            document.removeEventListener('keydown', this.onFullscreenKey, true);
             this.graph?.dispose();
         },
 
@@ -377,13 +403,62 @@
 
             resetViewport(): void {
                 this.graph?.resetViewport();
+                this.viewportScale = 1;
             },
 
             fitGraphToCanvas(): void {
                 const canvas = this.graphCanvas;
                 if (!canvas || !this.graph) return;
 
+                this.tooltip = null;
                 this.graph.fitViewportToNodes(canvas.width, canvas.height);
+                this.viewportScale = this.graph.viewportScale;
+            },
+
+            zoomFromCenter(factor: number): void {
+                const canvas = this.graphCanvas;
+                if (canvas) this.zoomAt(canvas.width / 2, canvas.height / 2, factor);
+            },
+
+            zoomAt(x: number, y: number, factor: number): void {
+                if (!this.graph) return;
+                this.tooltip = null;
+                this.graph.zoomAt(x, y, factor);
+                this.viewportScale = this.graph.viewportScale;
+            },
+
+            async toggleFullscreen(): Promise<void> {
+                const container = this.containerRef;
+                if (!container) return;
+                this.tooltip = null;
+                if (this.fullscreen) {
+                    if (document.fullscreenElement === container) {
+                        await document.exitFullscreen().catch(() => this.onFullscreenChange());
+                    } else {
+                        this.fullscreen = false;
+                    }
+                    return;
+                }
+                if (container.requestFullscreen && document.fullscreenEnabled !== false) {
+                    try {
+                        await container.requestFullscreen();
+                        return;
+                    } catch {
+                        // Встроенные браузеры могут запрещать системный полный экран.
+                    }
+                }
+                this.fullscreen = true;
+            },
+
+            onFullscreenChange(): void {
+                this.fullscreen = document.fullscreenElement === this.containerRef;
+                this.tooltip = null;
+            },
+
+            onFullscreenKey(event: KeyboardEvent): void {
+                if (event.key !== 'Escape' || !this.fullscreen) return;
+                event.stopPropagation();
+                void this.toggleFullscreen();
             },
 
             getGraphData(): { nodes: any[]; edges: any[] } {
@@ -414,21 +489,26 @@
                 const canvas = this.graphCanvas;
                 if (!canvas || !this.graph) return;
 
-                // Определяем новые размеры с учетом приоритета
-                let newWidth = this.getCurrentCanvasWidth();
-                let newHeight = this.getCurrentCanvasHeight();
+                const width = canvas.width;
+                const height = canvas.height;
+                const newWidth = this.getCurrentCanvasWidth();
+                const newHeight = this.getCurrentCanvasHeight();
+                if (width === newWidth && height === newHeight) return;
 
-                // Проверяем, изменились ли размеры
-                if (canvas.width !== newWidth || canvas.height !== newHeight) {
-                    canvas.width = newWidth;
-                    canvas.height = newHeight;
-
+                this.tooltip = null;
+                canvas.width = newWidth;
+                canvas.height = newHeight;
+                if (this.showViewportControls) {
+                    this.graph.resizeViewport(width, height);
+                    this.viewportScale = this.graph.viewportScale;
+                } else {
                     this.fitGraphToCanvas();
                 }
             },
 
             // Вспомогательный метод для определения текущих размеров
             getCurrentCanvasWidth(): number {
+                if (this.showViewportControls && this.surface?.clientWidth) return this.surface.clientWidth;
                 if (this.width !== undefined) {
                     return this.width;
                 }
@@ -436,6 +516,7 @@
             },
 
             getCurrentCanvasHeight(): number {
+                if (this.showViewportControls && this.surface?.clientHeight) return this.surface.clientHeight;
                 if (this.height !== undefined) {
                     return this.height;
                 }
@@ -697,7 +778,10 @@
                 this.applyReachabilityFromXml(xmlDoc);
                 this.fitGraphToCanvas();
                 const target = this.graph.getNode(this.focusId);
-                if (target && this.analysisMode === 'normal') this.graph.centerOnNode(target);
+                if (target && this.analysisMode === 'normal') {
+                    this.graph.centerOnNode(target);
+                    this.viewportScale = this.graph.viewportScale;
+                }
                 this.setupEnhancedClickHandlers();
                 this.setupEventListeners();
             },
@@ -1276,9 +1360,8 @@
                             isEdgeDash = edgeStyle.getAttribute("isEdgeDash") === 'true';
                             is_corners_rounded = edgeStyle.getAttribute("isRounded") === 'true';
                         }
-                        if (status === 'locked') {
-                            isEdgeDash = true;
-                        }
+                        if (status === 'locked') isEdgeDash = true;
+                        if (status === 'earned') isEdgeDash = false;
 
                         const max_radius_of_corners = this.readNumberAttribute(edgeStyle, ["maxRadiusOfCorners"], 7);
 
@@ -1393,9 +1476,9 @@
             },
 
             getTooltip(item: Graph.Node | Graph.Edge | null): GraphTooltip | null {
-                if (!item) return null;
+                if (!(item instanceof Graph.Node)) return null;
                 if (item._achievementState === 'locked') return { message: 'Заблокировано' };
-                if (item instanceof Graph.Node && item._achievementState) {
+                if (item._achievementState) {
                     return {
                         title: item._label_info?.text,
                         status: item._achievementState,
@@ -1516,8 +1599,7 @@
                     const mouseY = event.clientY - rect.top;
                     const factor = event.deltaY < 0 ? 1.1 : 0.9;
 
-                    this.tooltip = null;
-                    this.graph?.zoomAt(mouseX, mouseY, factor);
+                    this.zoomAt(mouseX, mouseY, factor);
                 }, { passive: false });
             }
         },
@@ -1606,6 +1688,36 @@
         align-items: center;
         flex-direction: column;
         padding: 12px 0;
+    }
+
+    .graph-surface {
+        position: relative;
+        width: 100%;
+        min-height: min(320px, 50vh);
+        overflow: hidden;
+    }
+
+    .graph-surface canvas {
+        position: absolute;
+        inset: 0;
+    }
+
+    :global(body:has(.graph-fullscreen)) {
+        overflow: hidden;
+    }
+
+    .graph-fullscreen {
+        position: fixed;
+        inset: 0;
+        z-index: 1100;
+        box-sizing: border-box;
+        background: white;
+        padding: 12px;
+    }
+
+    .graph-fullscreen .graph-surface {
+        flex: 1;
+        min-height: 0;
     }
 
     .graph-tools {
