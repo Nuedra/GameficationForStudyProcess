@@ -226,10 +226,12 @@
                 if (!focus) this.focusId = '';
                 this.refreshNeighborhoodEffects();
                 if (focus && this.analysisMode === 'reachable') {
+                    const animate = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
                     this.applyReachability({
                         fromNodeIds: [focus._id], respectDirection: true,
-                        startColor: '#8055cc', reachableColor: '#239458', reachableAnimation: 'pulse'
-                    });
+                        startColor: '#8055cc', reachableColor: '#239458',
+                        reachableAnimation: animate ? 'pulse' : undefined
+                    }, animate);
                 } else if (this.reachabilityOptions) {
                     this.applyReachability(this.reachabilityOptions);
                 } else {
@@ -269,11 +271,11 @@
                 return this.applyReachability(this.reachabilityOptions);
             },
 
-            applyReachability(options: ReachabilityOptions): { reachableIds: string[]; unreachableIds: string[] } {
+            applyReachability(options: ReachabilityOptions, wave = false): { reachableIds: string[]; unreachableIds: string[] } {
                 if (!this.graph) return { reachableIds: [], unreachableIds: [] };
                 const analyzer = new ReachabilityAnalyzer(this.graph);
                 const result = analyzer.compute(options, this.neighborhoodDialect);
-                this.graph.setReachabilityEffects(result.effects);
+                this.graph.setReachabilityEffects(result.effects, wave);
                 return { reachableIds: result.reachableIds, unreachableIds: result.unreachableIds };
             },
 
@@ -1558,6 +1560,7 @@
                         hovered._status = 'achived';
                         if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
                             hovered._awardBurst = new AwardBurst(hovered._details?.rarity);
+                            this.graph.celebrateBranch(hovered);
                         }
                         this.graph.startUnlocks(hovered);
                         if (hovered._pendingAwardId) {

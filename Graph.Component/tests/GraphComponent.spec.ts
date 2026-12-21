@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import GraphComponent from '../src/components/GraphComponent.vue';
 import { achievementIcons, achievementIconGroups, getAchievementIcon } from '../src/components/achievementIcons';
-import { iconPreview } from '../src/dev/previewExamples';
+import { iconPreview, wavePreview } from '../src/dev/previewExamples';
 import {
     getLatestCanvasContext,
     runAnimationFrames
@@ -490,6 +490,9 @@ describe('GraphComponent', () => {
         clock.mockReturnValue(start + 1800);
         runAnimationFrames();
         expect(node._awardBurst).toBeUndefined();
+        expect(calls).toContainEqual({ name: 'set:strokeStyle', args: ['#ffe889'] });
+        clock.mockReturnValue(start + 3500);
+        runAnimationFrames();
         const count = getLatestCanvasContext().calls.length;
         runAnimationFrames();
         expect(getLatestCanvasContext().calls).toHaveLength(count);
@@ -752,6 +755,103 @@ describe('GraphComponent', () => {
         expect(graph.getRenderEffect(graph.getNode('earned-node'))).toBeDefined();
         await canvas.trigger('click', { clientX: 5, clientY: 5 });
         expect(graph.getRenderEffect(graph.getNode('earned-node'))).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it('propagates in parallel by distance, keeping the server states and cancelling on deselect', async () => {
+        mockIcons();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const wrapper = await mountGraph(wavePreview.xml);
+        const vm = wrapper.vm as any;
+        const graph = vm.graph;
+        const effect = (id: string) => graph.getRenderEffect(graph.getNode(id));
+        const start = graph.awardBurstArea(graph.getNode('start'));
+        const select = () => wrapper.get('canvas').trigger('click', { clientX: start.x, clientY: start.y });
+        const calls = getLatestCanvasContext().calls;
+        const frame = (time: number) => {
+            calls.length = 0;
+            clock.mockReturnValue(time);
+            runAnimationFrames();
+        };
+        vm.setAnalysisMode('reachable');
+        await select();
+        frame(180);
+        expect(effect('start').color).toBe('#8055cc');
+        expect(effect('first')).toEqual({ dim: true });
+        expect(calls.filter(c => c.name === 'set:strokeStyle' && c.args[0] === '#00bb8c')).toHaveLength(2);
+        frame(480);
+        expect(effect('first').color).toBe('#239458');
+        expect(effect('code').color).toBe('#239458');
+        expect(effect('regular')).toEqual({ dim: true });
+        frame(1100);
+        expect(effect('master').color).toBe('#239458');
+        expect(graph.getNode('master')._label_info.icon).toBe('lock');
+        expect(effect('end')).toEqual({ dim: true });
+        await select();
+        frame(1200);
+        expect(effect('first')).toBeUndefined();
+        expect(calls).not.toContainEqual({ name: 'set:strokeStyle', args: ['#00bb8c'] });
+        await select();
+        frame(3300);
+        expect(effect('end')).toMatchObject({ depth: 4, animation: 'pulse' });
+        expect(graph.getNode('end')._achievementState).toBe('available');
+        wrapper.unmount();
+    });
+
+    it('celebrates only the completed chain once after its last pending award, alongside unlocking', async () => {
+        mockIcons();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const xml = wavePreview.xml.replace(/(<node id="first"[\s\S]*?<status )/, '$1pendingAwardId="first-award" ');
+        const wrapper = await mountGraph(xml);
+        const graph = (wrapper.vm as any).graph;
+        const hover = (id: string) => {
+            const point = graph.awardBurstArea(graph.getNode(id));
+            return wrapper.get('canvas').trigger('mousemove', { clientX: point.x, clientY: point.y });
+        };
+        const calls = getLatestCanvasContext().calls;
+        const frame = (time: number) => {
+            calls.length = 0;
+            clock.mockReturnValue(time);
+            runAnimationFrames();
+            return calls.filter(c => c.name === 'set:strokeStyle' && c.args[0] === '#ffe889').length;
+        };
+        await hover('first');
+        expect(frame(2200)).toBe(0);
+        await hover('perfect');
+        expect(frame(3700)).toBe(0);
+        expect(frame(4200)).toBe(1);
+        expect(graph.getNode('end')._unlock.travel).toBeGreaterThan(0);
+        expect(frame(4500)).toBe(2);
+        expect(frame(5200)).toBe(3);
+        expect(calls).toContainEqual({ name: 'set:fillStyle', args: ['#ffcc35'] });
+        expect(frame(6050)).toBe(0);
+        expect(graph.getNode('end')._unlock).toBeUndefined();
+        await hover('first');
+        await hover('perfect');
+        expect(frame(8200)).toBe(0);
+        expect(wrapper.emitted('award-viewed')).toEqual([['first-award'], ['preview-perfect']]);
+        wrapper.unmount();
+    });
+
+    it('skips both waves with reduced motion but still highlights reachable nodes', async () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: true }));
+        const wrapper = await mountGraph(refreshedAchievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"'));
+        const vm = wrapper.vm as any;
+        const canvas = wrapper.get('canvas');
+        const point = { clientX: 127, clientY: 130 };
+        await canvas.trigger('mousemove', point);
+        await canvas.trigger('mouseleave');
+        expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        vm.setAnalysisMode('reachable');
+        await canvas.trigger('click', point);
+        const target = vm.graph.getRenderEffect(vm.graph.getNode('locked-node'));
+        expect(target.color).toBe('#239458');
+        expect(target.animation).toBeUndefined();
+        runAnimationFrames();
+        const calls = getLatestCanvasContext().calls;
+        calls.length = 0;
+        runAnimationFrames();
+        expect(calls).toHaveLength(0);
         wrapper.unmount();
     });
 

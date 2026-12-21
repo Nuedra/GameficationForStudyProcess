@@ -16,9 +16,47 @@ export const iconPreview = {
     </graph>`
 };
 
+const waveNodes = [
+    ['start', 'Старт', 'lab-start', 80, 230, 'earned'],
+    ['first', 'Первое появление', 'attendance-first', 270, 125, 'earned'],
+    ['regular', 'Уверенный слушатель', 'attendance-regular', 460, 125, 'earned'],
+    ['perfect', 'Образцовый студент', 'attendance-perfect', 650, 125, 'earned'],
+    ['code', 'Первый коммит', 'lab-code', 270, 335, 'earned'],
+    ['half', 'Полпути пройдено!', 'lab-progress', 460, 335, 'available'],
+    ['master', 'Лабораторный ветеран', 'lab-master', 650, 335, 'locked'],
+    ['end', 'Итоги', 'universal-graduate', 840, 230, 'available']
+] as const;
+
+export const wavePreview = {
+    title: 'Волны достижений',
+    description: 'Наведите на календарь со звездой. Для второй волны выберите «Достижимость» и нажмите на колбу слева.',
+    dialect: '',
+    xml: `<graph>
+    <canvas width="920" height="460"/>
+    <background><fill color="#fafbff"/></background>
+    ${waveNodes.map(([id, label, icon, x, y, state]) => `
+    <node id="${id}" type="circle" label="${label}" icon="${icon}" rarity="rare">
+        <geometry x="${x}" y="${y}" radius="40"/>
+        <status state="${state}" ${id === 'perfect' ? 'pendingAwardId="preview-perfect"' : ''}/>
+    </node>`).join('')}
+    ${[[0,1],[1,2],[2,3],[3,7],[0,4],[4,5],[5,6],[6,7]].map(([i, j]) => {
+        const [from,,, x, y, sourceState] = waveNodes[i];
+        const [to,,, endX, endY, state] = waveNodes[j];
+        const ratio = 40 / Math.hypot(endX - x, endY - y);
+        const dx = (endX - x) * ratio, dy = (endY - y) * ratio;
+        return `<edge id="${from}-${to}" source="${from}" target="${to}" type="line" endArrow="triangle">
+            <geometry startX="${x+dx}" startY="${y+dy}" endX="${endX-dx}" endY="${endY-dy}"/>
+            <status state="${sourceState === 'earned' ? state : 'locked'}"/>
+            <edgeStyle lineWidth="3"/>
+        </edge>`;
+    }).join('')}
+    </graph>`
+};
+
 export const previewExamples = [
     { title: 'Достижения NIR', xml: '', dialect: '', description: '' },
     iconPreview,
+    wavePreview,
     {
         title: 'Статусы и анимация',
         description: 'У новой вершины видны искры. Скрытая вершина исключена из графа.',

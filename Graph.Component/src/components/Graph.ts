@@ -1,9 +1,10 @@
 ﻿import {
-    AchievementFlag, AwardBurst, EffectCenter, NeighborhoodRenderEffect, isNodeHiddenStatus, hasNodeStatusAnimation,
+    AchievementFlag, AwardBurst, EffectCenter, Point, NeighborhoodRenderEffect, isNodeHiddenStatus, hasNodeStatusAnimation,
     applyNodeStatusCanvasStyle, applyNodeNeighborhoodCanvasStyle,
-    drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawUnlockPulse
+    drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawEdgePulse
 } from './GraphEffects';
 import { getAchievementIcon, type AchievementIconId } from './achievementIcons';
+import { completedBranch, GraphWave } from './GraphWave';
 import { AchievementIconLabel } from './achievementIconLabel';
 
 export { configureNodeStatus, normalizeAchievementFlag, isNodeHiddenStatus } from './GraphEffects';
@@ -403,6 +404,7 @@ export class Graph {
     private frameId: number | null = null;
     private _neighborhoodEffects = new Map<string, NeighborhoodRenderEffect>();
     private _reachabilityEffects = new Map<string, NeighborhoodRenderEffect>();
+    private waves: GraphWave[] = [];
     hovered: GraphItem | null = null;
     clicked: GraphItem | null = null;
     private _canvas: HTMLCanvasElement | null = null;
@@ -782,6 +784,19 @@ export class Graph {
         }
     }
 
+    celebrateBranch(source: Node): void {
+        if (!source._awardBurst) return;
+        const branch = completedBranch(source, this._edges);
+        if (!branch.length) return;
+        const depths = new Map(branch.map((node, i) => [node._id, i] as const));
+        this.waves.push(new GraphWave(depths, source._awardBurst.startedAt + AwardBurst.duration, 'branch'));
+        this.requestRedraw();
+    }
+
+    drawEdgeWaves(ctx: CanvasRenderingContext2D, edge: Edge, start: Point, end: Point): void {
+        for (const wave of this.waves) wave.drawEdge(ctx, edge, start, end, this.viewportScale);
+    }
+
     private advanceUnlocks(now: number): void {
         for (const node of this._nodes) {
             const transition = node._unlock;
@@ -840,6 +855,10 @@ export class Graph {
 
         const now = performance.now();
         this.advanceUnlocks(now);
+        if (this.waves.length) {
+            this.waves = this.waves.filter(wave => wave.advance(now));
+            if (this.waves.length) this.requestRedraw();
+        }
 
         // На совпадающих участках другие линии не должны закрывать выделенную стрелку.
         for (const edge of this._edges) {
@@ -885,11 +904,12 @@ export class Graph {
             const celebrate = hasNodeStatusAnimation(node);
             const showRing = effect?.animation || (node._achievementState && effect?.color);
             const burst = node._awardBurst;
-            if ((!celebrate && !showRing && !burst) || this.isItemHidden(node)) continue;
+            if ((!celebrate && !showRing && !burst && !this.waves.length) || this.isItemHidden(node)) continue;
             const center = this.getEffectCenter(node);
             if (!center) continue;
             if (celebrate) drawNodeStatusAnimation(node, ctx, center);
             if (showRing && effect) drawNodeNeighborhoodAnimation(center, ctx, effect);
+            for (const wave of this.waves) wave.drawNode(ctx, node, center, this.viewportScale);
             burst?.draw(ctx, center, this.viewportScale, now);
             if (celebrate || effect?.animation || burst) this.requestRedraw();
         }
@@ -933,14 +953,23 @@ export class Graph {
         return this._neighborhoodEffects.get(item._id);
     }
 
-    setReachabilityEffects(effects: Map<string, NeighborhoodRenderEffect>): void {
+    setReachabilityEffects(effects: Map<string, NeighborhoodRenderEffect>, animate = false): void {
         this._reachabilityEffects = new Map(effects);
+        this.waves = this.waves.filter(wave => wave.kind !== 'reach');
+        if (animate) {
+            const depths = new Map<string, number>();
+            effects.forEach((effect, id) => {
+                if (effect.depth !== undefined) depths.set(id, effect.depth);
+            });
+            if (depths.size) this.waves.push(new GraphWave(depths, performance.now(), 'reach'));
+        }
         this.requestRedraw();
     }
 
     clearReachabilityEffects(): void {
         if (this._reachabilityEffects.size === 0) return;
         this._reachabilityEffects.clear();
+        this.waves = this.waves.filter(wave => wave.kind !== 'reach');
         this.requestRedraw();
     }
 
@@ -953,7 +982,10 @@ export class Graph {
         if (!item) return undefined;
 
         const neighborhoodEffect = this.getNeighborhoodEffect(item);
-        const reachabilityEffect = this.getReachabilityEffect(item);
+        let reachabilityEffect = this.getReachabilityEffect(item);
+        if (reachabilityEffect?.depth && this.waves.some(wave => wave.kind === 'reach' && wave.pending(item._id))) {
+            reachabilityEffect = { dim: true };
+        }
 
         if (!neighborhoodEffect) return reachabilityEffect;
         if (!reachabilityEffect) return neighborhoodEffect;
@@ -1282,6 +1314,7 @@ export class Graph {
         for (const item of this.getAllItems()) item._graph = null;
         this._neighborhoodEffects.clear();
         this._reachabilityEffects.clear();
+        this.waves = [];
         this.hovered = null;
         this.clicked = null;
         this._nodes = [];
@@ -4286,6 +4319,15 @@ export class CustomShape extends Node implements IShape {
 
 export abstract class Edge extends GraphItemBase {
     _direction?: string;
+
+    get direction(): 'none' | 'forward' | 'backward' {
+        const explicit = this._direction?.trim().toLowerCase();
+        if (explicit === 'forward' || explicit === 'backward' || explicit === 'none') return explicit;
+        if (this._endArrow && !this._startArrow) return 'forward';
+        if (this._startArrow && !this._endArrow) return 'backward';
+        return 'none';
+    }
+
     abstract _startArrow?: ArrowHead;
     abstract _endArrow?: ArrowHead;
     abstract _id: string;
@@ -4689,8 +4731,9 @@ export class Line extends Edge implements ILine {
         }
         ctx.stroke();
         if (dashed) ctx.setLineDash([]);
+        this._graph?.drawEdgeWaves(ctx, this, start, end);
         if (unlock?.edge === this && unlock.travel > 0 && unlock.travel < 1) {
-            drawUnlockPulse(ctx, this, start, end, unlock.travel, scale);
+            drawEdgePulse(ctx, this, start, end, unlock.travel, scale);
         }
 
         const headColor = highlight ?? (waiting || this._achievementState === 'locked' ? '#52677c'

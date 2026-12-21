@@ -23,7 +23,7 @@
                     @click="showRefreshed">
                     После обновления
                 </button>
-                <label>
+                <label v-if="!isWavePreview">
                     <input type="checkbox" v-model="stickyLabels" />
                     Фиксировать выделение подписи
                 </label>
@@ -37,10 +37,11 @@
             <GraphComponent
                 ref="graphComponent"
                 :key="exampleIndex"
-                :show-analysis-controls="exampleIndex === 0"
+                :show-analysis-controls="exampleIndex === 0 || isWavePreview"
+                :enable-neighbors="!isWavePreview"
                 :dialect-data="example.dialect"
                 celebrate-updates
-                editable
+                :editable="!isWavePreview"
                 :vertex-click-mode="vertexClickMode"
                 :xml-data="example.xml || graphXml"
                 :width="920" />
@@ -56,7 +57,7 @@
         refreshedPreviewGraphXml
     } from './previewGraphXml';
 
-    import { iconPreview, previewExamples } from './previewExamples';
+    import { iconPreview, previewExamples, wavePreview } from './previewExamples';
 
     type PreviewMode = 'initial' | 'refreshed';
 
@@ -72,7 +73,8 @@
                 mode: 'initial' as PreviewMode,
                 stickyLabels: false,
                 previewExamples,
-                exampleIndex: location.hash === '#icons' ? previewExamples.indexOf(iconPreview) : 0,
+                exampleIndex: location.hash === '#icons' ? previewExamples.indexOf(iconPreview)
+                    : location.hash === '#waves' ? previewExamples.indexOf(wavePreview) : 0,
                 graphXml: initialPreviewGraphXml
             };
         },
@@ -81,7 +83,11 @@
             example(): (typeof previewExamples)[number] {
                 return this.previewExamples[this.exampleIndex];
             },
-            vertexClickMode(): 'toggle' | 'sticky' {
+            isWavePreview(): boolean {
+                return this.example.title === wavePreview.title;
+            },
+            vertexClickMode(): 'toggle' | 'sticky' | 'none' {
+                if (this.isWavePreview) return 'none';
                 return this.stickyLabels ? 'sticky' : 'toggle';
             },
             statusText(): string {

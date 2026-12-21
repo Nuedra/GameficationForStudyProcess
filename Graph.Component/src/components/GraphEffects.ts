@@ -254,7 +254,7 @@ export class UnlockTransition {
     }
 }
 
-interface Point { x: number; y: number }
+export interface Point { x: number; y: number }
 
 function pathLength(edge: Edge, start: Point, end: Point): number {
     let length = 0;
@@ -267,8 +267,9 @@ function pathLength(edge: Edge, start: Point, end: Point): number {
 }
 
 // Повторяем уже построенный путь Canvas, включая повороты и скругления.
-export function drawUnlockPulse(ctx: CanvasRenderingContext2D, edge: Edge, start: Point, end: Point,
-    progress: number, scale: number): void {
+export function drawEdgePulse(ctx: CanvasRenderingContext2D, edge: Edge, start: Point, end: Point,
+    progress: number, scale: number, reverse = false, kind: 'reach' | 'branch' | 'unlock' = 'unlock'): void {
+    const green = kind === 'reach';
     const length = pathLength(edge, start, end);
     const distance = length * progress;
     if (distance <= 0) return;
@@ -277,15 +278,15 @@ export function drawUnlockPulse(ctx: CanvasRenderingContext2D, edge: Edge, start
     const segment = (size: number, width: number, color: string) => {
         const visible = Math.min(distance, size);
         ctx.setLineDash([visible, length + 1]);
-        ctx.lineDashOffset = visible - distance;
+        ctx.lineDashOffset = reverse ? distance - length : visible - distance;
         ctx.strokeStyle = color;
         ctx.lineWidth = width / scale;
         ctx.stroke();
     };
     const tail = Math.min(length * 0.45, 50 / scale);
-    segment(tail, 10, 'rgba(255, 171, 0, 0.28)');
-    segment(tail * 0.8, 4, '#ffab00');
-    segment(1 / scale, 9, '#f59e0b');
+    segment(tail, 10, green ? 'rgba(0, 184, 142, 0.32)' : 'rgba(255, 171, 0, 0.28)');
+    segment(tail * 0.8, 4, green ? '#00bb8c' : '#ffab00');
+    segment(1 / scale, 9, green ? '#007e66' : '#f59e0b');
     segment(1 / scale, 5, '#fffde7');
     ctx.restore();
 }

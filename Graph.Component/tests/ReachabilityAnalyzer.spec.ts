@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as GraphModel from '../src/components/Graph';
 import { parseNeighborhoodDialect } from '../src/components/DialectNeighborhood';
+import { completedBranch } from '../src/components/GraphWave';
 import { ReachabilityAnalyzer } from '../src/components/ReachabilityAnalyzer';
 
 type TestNode = GraphModel.Node;
@@ -128,6 +129,29 @@ describe('ReachabilityAnalyzer', () => {
 
         graph.setReachabilityEffects(result.effects);
         expect(graph.isItemHidden(nodes.secret)).toBe(true);
+    });
+
+    it('uses the shortest depth at a merge, follows reversed arrows and stops on cycles', () => {
+        const { graph, nodes } = buildDirectedGraph();
+        connect(graph, 'shortcut', nodes.b, nodes.start, 'backward');
+        connect(graph, 'cycle', nodes.c, nodes.start);
+        const result = new ReachabilityAnalyzer(graph).compute({
+            fromNodeIds: ['start'], respectDirection: true, reachableColor: 'green'
+        });
+        expect(result.reachableIds).toEqual(['start', 'a', 'b', 'c']);
+        expect(result.reachableIds.map(id => result.effects.get(id)?.depth)).toEqual([0, 1, 1, 2]);
+    });
+
+    it('excludes junctions and rejects incomplete, single-node and cyclic branches', () => {
+        const { graph, nodes } = buildDirectedGraph();
+        for (const node of graph._nodes) node._achievementState = 'earned';
+        expect(completedBranch(nodes.b, graph._edges)).toEqual([nodes.start, nodes.a, nodes.b]);
+        expect(completedBranch(nodes.c, graph._edges)).toEqual([]);
+        expect(completedBranch(nodes.against, graph._edges)).toEqual([]);
+        nodes.a._achievementState = 'available';
+        expect(completedBranch(nodes.b, graph._edges)).toEqual([]);
+        connect(graph, 'loop', nodes.secret, nodes.blocked);
+        expect(completedBranch(nodes.secret, graph._edges)).toEqual([]);
     });
 
     it('can ignore direction when requested', () => {

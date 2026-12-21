@@ -5,7 +5,7 @@ import {
     type NeighborhoodDialectConfig
 } from './DialectNeighborhood';
 
-export type EdgeDirection = 'none' | 'forward' | 'backward';
+export type EdgeDirection = Edge['direction'];
 export type UnreachableDisplayMode = 'gray' | 'red-gray' | 'hidden';
 
 export interface ReachabilityOptions {
@@ -39,7 +39,7 @@ export class ReachabilityAnalyzer {
         dialectConfig?: NeighborhoodDialectConfig | null
     ): ReachabilityResult {
         const fromNodeIds = Array.from(new Set(options.fromNodeIds.filter(Boolean)));
-        const reachableIds = this.findReachable(fromNodeIds, options.respectDirection);
+        const depths = this.findReachable(fromNodeIds, options.respectDirection);
         const effects = new Map<string, NeighborhoodRenderEffect>();
         const unreachableIds: string[] = [];
         const reachableColor = options.reachableColor;
@@ -49,34 +49,35 @@ export class ReachabilityAnalyzer {
         for (const node of this.graph._nodes) {
             if (!node || isNodeHiddenStatus(node)) continue;
 
-            if (!reachableIds.has(node._id)) {
+            if (!depths.has(node._id)) {
                 unreachableIds.push(node._id);
                 effects.set(node._id, this.createUnreachableEffect(node, options, dialectConfig));
             } else if (shouldHighlightReachable) {
-                const isStartNode = fromNodeIds.includes(node._id);
+                const depth = depths.get(node._id);
                 effects.set(node._id, {
-                    color: isStartNode ? startColor : reachableColor,
+                    depth,
+                    color: depth === 0 ? startColor : reachableColor,
                     animation: options.reachableAnimation
                 });
             }
         }
 
         return {
-            reachableIds: Array.from(reachableIds),
+            reachableIds: Array.from(depths.keys()),
             unreachableIds,
             effects
         };
     }
 
-    private findReachable(fromNodeIds: string[], respectDirection: boolean): Set<string> {
+    private findReachable(fromNodeIds: string[], respectDirection: boolean): Map<string, number> {
         const adjacency = this.buildAdjacency(respectDirection);
-        const reachable = new Set<string>();
+        const depths = new Map<string, number>();
         const queue: Node[] = [];
 
         for (const nodeId of fromNodeIds) {
             const node = this.graph.getNode(nodeId);
             if (node && !isNodeHiddenStatus(node)) {
-                reachable.add(node._id);
+                depths.set(node._id, 0);
                 queue.push(node);
             }
         }
@@ -85,14 +86,14 @@ export class ReachabilityAnalyzer {
             const current = queue[index];
 
             for (const neighbor of Array.from(adjacency.get(current._id) || [])) {
-                if (!reachable.has(neighbor._id)) {
-                    reachable.add(neighbor._id);
+                if (!depths.has(neighbor._id)) {
+                    depths.set(neighbor._id, depths.get(current._id)! + 1);
                     queue.push(neighbor);
                 }
             }
         }
 
-        return reachable;
+        return depths;
     }
 
     private buildAdjacency(respectDirection: boolean): Map<string, Set<Node>> {
@@ -112,7 +113,7 @@ export class ReachabilityAnalyzer {
                 continue;
             }
 
-            const direction = respectDirection ? this.getEdgeDirection(edge) : 'none';
+            const direction = respectDirection ? edge.direction : 'none';
 
             if (direction === 'forward') {
                 adjacency.get(source._id)?.add(target);
@@ -125,29 +126,6 @@ export class ReachabilityAnalyzer {
         }
 
         return adjacency;
-    }
-
-    private getEdgeDirection(edge: Edge): EdgeDirection {
-        const explicitDirection = this.normalizeDirection(edge?._direction);
-        if (explicitDirection) return explicitDirection;
-
-        const hasStartArrow = Boolean(edge?._startArrow);
-        const hasEndArrow = Boolean(edge?._endArrow);
-
-        if (hasEndArrow && !hasStartArrow) return 'forward';
-        if (hasStartArrow && !hasEndArrow) return 'backward';
-
-        return 'none';
-    }
-
-    private normalizeDirection(value?: string | null): EdgeDirection | null {
-        const normalized = (value || '').trim().toLowerCase();
-
-        if (normalized === 'forward') return 'forward';
-        if (normalized === 'backward') return 'backward';
-        if (normalized === 'none') return 'none';
-
-        return null;
     }
 
     private createUnreachableEffect(
