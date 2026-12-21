@@ -75,7 +75,7 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         if (state?.Status is not (AchievementGraphStatus.Available or AchievementGraphStatus.Earned))
         {
             // Скрываем и данные из шаблона, включая вершины, отсутствующие в курсе.
-            foreach (var name in new[] { "label", "info", "description", "condition" })
+            foreach (var name in new[] { "label", "info", "description", "condition", "rarity" })
             {
                 node.Attribute(name)?.Remove();
                 node.Elements(name).Remove();
@@ -83,6 +83,8 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
             return;
         }
 
+        if (state.Rarity is { } rarity)
+            node.SetAttributeValue("rarity", rarity.ToString().ToLowerInvariant());
         if (!string.IsNullOrWhiteSpace(state.Title))
             node.SetAttributeValue("label", state.Title.Trim());
         if (!string.IsNullOrWhiteSpace(state.Description))

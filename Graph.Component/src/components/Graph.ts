@@ -1199,7 +1199,7 @@ export abstract class GraphItemBase {
 
 export abstract class Node extends GraphItemBase  {
     _dialectType?: string;
-    _details?: { description?: string; condition?: string };
+    _details?: { description?: string; condition?: string; rarity?: string };
     _status: AchievementFlag = 'achived';
     _statusAnimation?: string;
     _statusReaction?: string;

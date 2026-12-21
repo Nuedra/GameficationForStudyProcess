@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Platform.Core.AchievementGraphs;
+using Platform.DataAccess.Postgress;
 
 namespace Platform.Core.Tests.AchievementGraphs;
 
@@ -19,23 +20,25 @@ public sealed class AchievementGraphXmlSerializerTests
             """
             <graph>
               <node id="open" achievementId="11111111-1111-1111-1111-111111111111" label="Шаблон" />
-              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет">
+              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет" rarity="Секрет">
                 <description>Секрет</description><condition>Секрет</condition>
               </node>
-              <node id="unknown" info="Секрет" label="Секрет" />
+              <node id="unknown" info="Секрет" label="Секрет"><rarity>Секрет</rarity></node>
             </graph>
             """,
             [
                 new AchievementGraphNodeState(EarnedAchievementId, AchievementGraphStatus.Earned,
-                    "Курс & проект", "Код <теста>", "Сдача в срок"),
+                    "Курс & проект", "Код <теста>", "Сдача в срок", Rarity: AchievementRarity.Epic),
                 new AchievementGraphNodeState(AvailableAchievementId, AchievementGraphStatus.Locked,
-                    "Секрет", "Секрет", "Секрет")
+                    "Секрет", "Секрет", "Секрет", Rarity: AchievementRarity.Legendary)
             ]);
 
         var node = XDocument.Parse(xml).Root!.Elements("node").First();
         Assert.Equal("Курс & проект", node.Attribute("label")?.Value);
         Assert.Equal("Код <теста>", node.Element("description")?.Value);
         Assert.Equal("Сдача в срок", node.Element("condition")?.Value);
+        Assert.Equal("epic", node.Attribute("rarity")?.Value);
+        Assert.DoesNotContain("legendary", xml);
         Assert.DoesNotContain("Секрет", xml);
     }
 

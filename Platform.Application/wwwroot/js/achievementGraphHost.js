@@ -93,6 +93,9 @@
                 width: effectiveWidth,
                 height: effectiveHeight,
                 showAnalysisControls: true,
+                enableNeighbors: false,
+                vertexClickMode: 'none',
+                controlsTarget: container.dataset.controlsTarget,
                 onAwardViewed(awardId) {
                     graphLibrary.markAwardViewed(courseId, year, awardId)
                         .catch(error => console.warn('Не удалось сохранить просмотр достижения.', error));

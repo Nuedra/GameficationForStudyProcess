@@ -120,6 +120,15 @@ a, .btn-link {
     margin-bottom: 0.5rem;
 }
 
+.achievement-graph-refresh {
+    padding-block: 5px;
+}
+
+.achievement-graph-controls {
+    flex: 1 1 14.5rem;
+    min-width: 0;
+}
+
 .achievement-graph-host {
     margin-top: 0.5rem;
     width: 100%;

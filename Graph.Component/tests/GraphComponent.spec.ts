@@ -77,7 +77,7 @@ describe('GraphComponent', () => {
         const xml = achievementGraphXml
             .replace('<status state="earned" />', '<status state="' + state + '"/>' +
                 '<description>Код &lt;теста&gt;</description><condition>Сдача в срок</condition>')
-            .replace('label="Экзамен"', 'label="Экзамен" info="Тайна"')
+            .replace('label="Экзамен"', 'label="Экзамен" rarity="legendary" info="Тайна"')
             .replace('<status state="locked" />', '<status state="locked"/>' +
                 '<description>Скрыто</description><condition>Секрет</condition>');
         const wrapper = await mountGraph(xml);
@@ -96,6 +96,23 @@ describe('GraphComponent', () => {
         expect(wrapper.get(tooltip).text()).toBe('Заблокировано');
         await canvas.trigger('mouseleave');
         expect(wrapper.find(tooltip).exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it.each([
+        ['earned', 'common', 'Обычное'],
+        ['available', 'rare', 'Редкое'],
+        ['earned', 'epic', 'Эпическое'],
+        ['available', 'legendary', 'Легендарное']
+    ])('shows the %s node rarity %s in its own color', async (state, rarity, label) => {
+        const xml = achievementGraphXml
+            .replace('label="Старт"', `label="Старт" rarity="${rarity}"`)
+            .replace('state="earned"', `state="${state}"`);
+        const wrapper = await mountGraph(xml);
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
+        const badge = wrapper.get('[role="tooltip"] .graph-rarity');
+        expect(badge.text()).toBe(label);
+        expect(badge.attributes('data-rarity')).toBe(rarity);
         wrapper.unmount();
     });
 
@@ -352,6 +369,41 @@ describe('GraphComponent', () => {
         expect(getLatestCanvasContext().calls).toHaveLength(count);
     });
 
+    it('renders the modes in the page toolbar and removes them on unmount', async () => {
+        const toolbar = document.createElement('div');
+        toolbar.id = 'external-controls';
+        document.body.append(toolbar);
+        const wrapper = await mountGraph(achievementGraphXml, {
+            showAnalysisControls: true, enableNeighbors: false, controlsTarget: '#external-controls'
+        });
+        expect(wrapper.find('.graph-tools').exists()).toBe(false);
+        const buttons = toolbar.querySelectorAll('button');
+        expect(Array.from(buttons, b => b.textContent)).toEqual(['Общий вид', 'Достижимость']);
+        buttons[1].click();
+        await nextTick();
+        expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
+        expect(toolbar.querySelector('.graph-hint')).not.toBeNull();
+        wrapper.unmount();
+        expect(toolbar.querySelector('.graph-tools')).toBeNull();
+        toolbar.remove();
+    });
+
+    it('clears the active neighborhood and prevents reactivation when disabled', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true });
+        const vm = wrapper.vm as any;
+        vm.setAnalysisMode('neighbors');
+        await wrapper.get('canvas').trigger('click', { clientX: 127, clientY: 130 });
+        const target = vm.graph.getNode('locked-node');
+        expect(vm.graph.getNeighborhoodEffect(target)?.depth).toBe(1);
+
+        await wrapper.setProps({ enableNeighbors: false });
+        vm.setAnalysisMode('neighbors');
+        await nextTick();
+        expect(wrapper.get('[aria-pressed="true"]').text()).toBe('Общий вид');
+        expect(vm.graph.getNeighborhoodEffect(target)).toBeUndefined();
+        wrapper.unmount();
+    });
+
     it('switches analysis modes without replacing server colors or lock icons', async () => {
         const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true });
         const vm = wrapper.vm as any;
@@ -413,6 +465,38 @@ describe('GraphComponent', () => {
         const count = calls.length;
         runAnimationFrames();
         expect(calls).toHaveLength(count);
+        wrapper.unmount();
+    });
+
+    it('ignores node clicks in overview while keeping tooltips and reachability in NIR', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, {
+            showAnalysisControls: true, enableNeighbors: false, vertexClickMode: 'none'
+        });
+        const vm = wrapper.vm as any;
+        const graph = vm.graph;
+        const node = graph.getNode('earned-node');
+        const font = node._label_info.font;
+        const canvas = wrapper.get('canvas');
+        const point = { clientX: 127, clientY: 130 };
+        const clickNode = async () => {
+            await canvas.trigger('mousedown', { ...point, button: 0 });
+            await canvas.trigger('mouseup', point);
+            await canvas.trigger('click', point);
+        };
+
+        await canvas.trigger('mousemove', point);
+        await clickNode();
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Старт');
+        expect(node._label_info.font).toBe(font);
+        expect(graph.clicked).toBeNull();
+        expect(vm.getSelectionCount()).toBe(0);
+
+        await wrapper.findAll('.graph-modes button')[1].trigger('click');
+        await clickNode();
+        expect(graph.getRenderEffect(node).color).toBe('#8055cc');
+        await clickNode();
+        expect(graph.getRenderEffect(node)).toBeUndefined();
+        expect(node._label_info.font).toBe(font);
         wrapper.unmount();
     });
 

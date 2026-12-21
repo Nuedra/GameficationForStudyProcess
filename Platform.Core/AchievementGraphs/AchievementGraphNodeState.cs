@@ -1,3 +1,5 @@
+using Platform.DataAccess.Postgress;
+
 namespace Platform.Core.AchievementGraphs;
 
 public sealed record AchievementGraphNodeState(
@@ -7,4 +9,5 @@ public sealed record AchievementGraphNodeState(
     string? Description = null,
     string? Condition = null,
     Guid? AwardId = null,
-    bool IsFirstAnimationShown = true);
+    bool IsFirstAnimationShown = true,
+    AchievementRarity? Rarity = null);

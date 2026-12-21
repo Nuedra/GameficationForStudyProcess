@@ -165,6 +165,7 @@ public sealed class StudentAchievementGraphService(
                 achievement.Id,
                 achievement.Title,
                 achievement.Description,
+                achievement.Rarity,
                 achievement.LabID.HasValue,
                 achievement.Criteria == null ? null : achievement.Criteria.Expression,
                 achievement.Criteria != null && achievement.Criteria.IsEnabled,
@@ -225,7 +226,7 @@ public sealed class StudentAchievementGraphService(
             var award = awards.GetValueOrDefault(id);
             return new AchievementGraphNodeState(
                 templateId, status, achievement.Title, achievement.Description, condition,
-                award?.Id, award?.IsFirstAnimationShown ?? true);
+                award?.Id, award?.IsFirstAnimationShown ?? true, achievement.Rarity);
         }).ToList();
     }
 
@@ -325,6 +326,7 @@ public sealed class StudentAchievementGraphService(
         Guid AchievementId,
         string Title,
         string Description,
+        AchievementRarity Rarity,
         bool HasLab,
         string? CriteriaExpression,
         bool CriteriaEnabled,

@@ -1,23 +1,29 @@
 ﻿<template>
     <div class="graph-container" @click="hideContextMenu" @keydown.esc="clearFocus()">
-        <div v-if="showAnalysisControls" class="graph-tools">
-            <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
-                <button v-for="mode in modes" :key="mode.id" type="button"
-                        :aria-pressed="analysisMode === mode.id"
-                        @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
+        <Teleport v-if="showAnalysisControls" :to="controlsTarget || 'body'" :disabled="!controlsTarget">
+            <div class="graph-tools" @keydown.esc.stop="clearFocus()" @click="hideContextMenu">
+                <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
+                    <button v-for="mode in modes" :key="mode.id" type="button"
+                            :aria-pressed="analysisMode === mode.id"
+                            @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
+                </div>
+                <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
+                    <button type="button" @click="clearFocus()">Показать всё дерево</button>
+                </div>
+                <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
+                    {{ analysisHint }}
+                </span>
             </div>
-            <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
-                <button type="button" @click="clearFocus()">Показать всё дерево</button>
-            </div>
-            <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
-                {{ analysisHint }}
-            </span>
-        </div>
+        </Teleport>
         <canvas class="graph" 
                 ref="graphCanvas">
         </canvas>
         <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
-            <strong v-if="tooltip.title">{{ tooltip.title }}</strong>
+            <div v-if="tooltip.title || tooltip.rarity" class="graph-tooltip-heading">
+                <strong v-if="tooltip.title">{{ tooltip.title }}</strong>
+                <small v-if="tooltip.rarity && rarityLabels.has(tooltip.rarity)"
+                       class="graph-rarity" :data-rarity="tooltip.rarity">{{ rarityLabels.get(tooltip.rarity) }}</small>
+            </div>
             <span :class="tooltip.status">{{ tooltip.message }}</span>
             <div v-if="tooltip.description" class="graph-description">{{ tooltip.description }}</div>
             <div v-if="tooltip.condition" class="graph-condition">
@@ -52,12 +58,13 @@
         message: string;
         status?: string;
         title?: string;
+        rarity?: string;
         description?: string;
         condition?: string;
     }
 
     type AnalysisMode = typeof modes[number]['id'];
-    type VertexClickMode = 'sticky' | 'toggle';
+    type VertexClickMode = 'sticky' | 'toggle' | 'none';
 
     export default defineComponent({
         name: 'GraphComponent',
@@ -70,9 +77,11 @@
             vertexClickMode: {
                 type: String as PropType<VertexClickMode>,
                 default: 'toggle',
-                validator: (value: string) => ['sticky', 'toggle'].includes(value)
+                validator: (value: string) => ['sticky', 'toggle', 'none'].includes(value)
             },
             showAnalysisControls: Boolean,
+            enableNeighbors: { type: Boolean, default: true },
+            controlsTarget: String,
             editable: Boolean,
             celebrateUpdates: Boolean,
             targetAwardId: String,
@@ -90,7 +99,12 @@
             return {
                 graphCanvas: ref<HTMLCanvasElement | null>(null),
                 tooltipRef: ref<HTMLDivElement | null>(null),
-                modes
+                rarityLabels: new Map([
+                    ['common', 'Обычное'],
+                    ['rare', 'Редкое'],
+                    ['epic', 'Эпическое'],
+                    ['legendary', 'Легендарное']
+                ])
             };
         },
 
@@ -118,6 +132,9 @@
         },
 
         computed: {
+            modes(): ReadonlyArray<typeof modes[number]> {
+                return this.enableNeighbors ? modes : modes.filter(mode => mode.id !== 'neighbors');
+            },
             analysisHint(): string {
                 if (!this.focusId) return 'Выберите достижение на графе';
                 if (this.analysisMode === 'neighbors') {
@@ -161,6 +178,7 @@
             },
 
             setAnalysisMode(mode: AnalysisMode): void {
+                if (mode === 'neighbors' && !this.enableNeighbors) return;
                 if (this.graph) this.graph.clicked = null;
                 this.clearFocus(mode);
             },
@@ -541,7 +559,10 @@
                         this.refreshEffects();
                         return;
                     }
-                    if (clickedItem instanceof Graph.Node) this.updateClickedLabelState(clickedItem);
+                    if (clickedItem instanceof Graph.Node) {
+                        if (this.vertexClickMode === 'none') return;
+                        this.updateClickedLabelState(clickedItem);
+                    }
                     if (clickedItem) {
                         // Передаем событие в граф для обработки с учетом модификаторов
                         this.graph.handleClick(clickedItem, event);
@@ -984,6 +1005,7 @@
                             }
                             if (status && !isLocked) {
                                 nodeObj._details = {
+                                    rarity: node.getAttribute('rarity')?.trim().toLowerCase(),
                                     description: node.querySelector('description')?.textContent?.trim()
                                         || node.getAttribute('description')?.trim() || info.trim(),
                                     condition: node.querySelector('condition')?.textContent?.trim()
@@ -1456,7 +1478,8 @@
                     this.didPan = false;
                     const previousClick = this.graph.clicked;
                     const item = this.getObjectAt(mouseX, mouseY);
-                    this.graph.clicked = this.analysisMode === 'normal' ? item : null;
+                    const ignoreNode = item instanceof Graph.Node && this.vertexClickMode === 'none';
+                    this.graph.clicked = this.analysisMode === 'normal' && !ignoreNode ? item : null;
 
                     if (!item) {
                         this.graph.requestRedraw();
@@ -1499,6 +1522,9 @@
             }
         },
         watch: {
+            enableNeighbors(enabled: boolean) {
+                if (!enabled && this.analysisMode === 'neighbors') this.setAnalysisMode('normal');
+            },
             width() {
                 this.handleCanvasSizeChange();
             },
@@ -1588,6 +1614,9 @@
         align-items: center;
         gap: 8px 16px;
         align-self: stretch;
+    }
+
+    .graph-container > .graph-tools {
         margin-bottom: 12px;
     }
 
@@ -1647,7 +1676,27 @@
         margin-bottom: 2px;
     }
 
-    .graph-tooltip > strong { font-size: 15px; }
+    .graph-tooltip-heading {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin-bottom: 4px;
+    }
+
+    .graph-tooltip-heading strong { font-size: 15px; margin: 0; min-width: 0; }
+    .graph-rarity {
+        border-radius: 6px;
+        padding: 2px 7px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .graph-rarity[data-rarity="common"] { color: #475569; background: #e5ebf2; }
+    .graph-rarity[data-rarity="rare"] { color: #1259aa; background: #dcedff; }
+    .graph-rarity[data-rarity="epic"] { color: #7232a8; background: #f0e2ff; }
+    .graph-rarity[data-rarity="legendary"] { color: #914e05; background: #ffedc1; }
+
     .graph-tooltip .earned { color: #91e6b2; }
     .graph-tooltip .available { color: #ffda7a; }
     .graph-description { margin-top: 6px; }

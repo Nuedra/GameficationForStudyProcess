@@ -435,6 +435,8 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         Assert.Contains("Первый коммит", available.Element("condition")?.Value);
         Assert.Contains("ведомости", available.Element("condition")?.Value);
         Assert.DoesNotContain("template_achievement_", xml);
+        Assert.Equal("common", available.Attribute("rarity")?.Value);
+        Assert.Null(nodes["not-from-db"].Attribute("rarity"));
         Assert.Null(nodes["not-from-db"].Attribute("label"));
         Assert.Equal("earned", GetNodeStatus(document, "earned"));
         Assert.Equal("available", GetNodeStatus(document, "available"));
@@ -457,6 +459,8 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var xml = await response.Content.ReadAsStringAsync();
         var document = XDocument.Parse(xml);
 
+        var earned = document.Root!.Elements("node").Single(n => (string?)n.Attribute("id") == "earned");
+        Assert.Equal("rare", earned.Attribute("rarity")?.Value);
         Assert.Equal("earned", GetNodeStatus(document, "earned"));
         Assert.Equal("available", GetNodeStatus(document, "available"));
         Assert.Equal("locked", GetNodeStatus(document, "not-from-db"));
