@@ -13,6 +13,33 @@ public sealed class AchievementGraphXmlSerializerTests
     private readonly AchievementGraphXmlSerializer _serializer = new();
 
     [Fact]
+    public void Serialize_OnlyIncludesDetailsForUnlockedNodes()
+    {
+        var xml = _serializer.Serialize(
+            """
+            <graph>
+              <node id="open" achievementId="11111111-1111-1111-1111-111111111111" label="Шаблон" />
+              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет">
+                <description>Секрет</description><condition>Секрет</condition>
+              </node>
+              <node id="unknown" info="Секрет" label="Секрет" />
+            </graph>
+            """,
+            [
+                new AchievementGraphNodeState(EarnedAchievementId, AchievementGraphStatus.Earned,
+                    "Курс & проект", "Код <теста>", "Сдача в срок"),
+                new AchievementGraphNodeState(AvailableAchievementId, AchievementGraphStatus.Locked,
+                    "Секрет", "Секрет", "Секрет")
+            ]);
+
+        var node = XDocument.Parse(xml).Root!.Elements("node").First();
+        Assert.Equal("Курс & проект", node.Attribute("label")?.Value);
+        Assert.Equal("Код <теста>", node.Element("description")?.Value);
+        Assert.Equal("Сдача в срок", node.Element("condition")?.Value);
+        Assert.DoesNotContain("Секрет", xml);
+    }
+
+    [Fact]
     public void Serialize_UpdatesNodeStatusesByAchievementId()
     {
         var xml = _serializer.Serialize(

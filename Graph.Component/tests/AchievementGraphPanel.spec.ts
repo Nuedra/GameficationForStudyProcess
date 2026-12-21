@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AchievementGraphPanel from '../src/components/AchievementGraphPanel.vue';
 import {
     getAchievementGraphXml,
+    markAwardViewed,
     logoutStudent,
     refreshAchievementGraphXml
 } from '../src/components/achievementGraphApi';
@@ -13,6 +14,7 @@ import {
 
 vi.mock('../src/components/achievementGraphApi', () => ({
     getAchievementGraphXml: vi.fn(),
+    markAwardViewed: vi.fn(),
     refreshAchievementGraphXml: vi.fn(),
     logoutStudent: vi.fn()
 }));
@@ -80,6 +82,8 @@ describe('AchievementGraphPanel', () => {
             height: 500
         });
         expect(wrapper.emitted('graph-loaded')?.[0]).toEqual([achievementGraphXml]);
+        wrapper.getComponent({ name: 'GraphComponent' }).vm.$emit('award-viewed', 'award-2');
+        expect(markAwardViewed).toHaveBeenCalledWith('course-1', 2026, 'award-2');
         expect(wrapper.findAll('button')[1].attributes('disabled')).toBeUndefined();
 
         await wrapper.findAll('button')[1].trigger('click');

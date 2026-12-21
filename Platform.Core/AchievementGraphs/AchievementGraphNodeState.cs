@@ -2,4 +2,8 @@ namespace Platform.Core.AchievementGraphs;
 
 public sealed record AchievementGraphNodeState(
     Guid AchievementId,
-    AchievementGraphStatus Status);
+    AchievementGraphStatus Status,
+    string? Title = null,
+    string? Description = null,
+    string? Condition = null,
+    Guid? PendingAwardId = null);

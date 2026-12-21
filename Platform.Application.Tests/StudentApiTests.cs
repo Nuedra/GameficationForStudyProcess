@@ -426,6 +426,15 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var xml = await response.Content.ReadAsStringAsync();
         var document = XDocument.Parse(xml);
 
+        var nodes = document.Root!.Elements("node").ToDictionary(node => node.Attribute("id")!.Value);
+        Assert.Equal("Полученная ачивка", nodes["earned"].Element("description")?.Value);
+        var available = nodes["available"];
+        Assert.Equal("Полпути пройдено!", available.Attribute("label")?.Value);
+        Assert.Equal("Ещё не полученная ачивка", available.Element("description")?.Value);
+        Assert.Contains("Первый коммит", available.Element("condition")?.Value);
+        Assert.Contains("ведомости", available.Element("condition")?.Value);
+        Assert.DoesNotContain("template_achievement_", xml);
+        Assert.Null(nodes["not-from-db"].Attribute("label"));
         Assert.Equal("earned", GetNodeStatus(document, "earned"));
         Assert.Equal("available", GetNodeStatus(document, "available"));
         Assert.Equal("locked", GetNodeStatus(document, "not-from-db"));
@@ -605,6 +614,50 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var error = await response.Content.ReadFromJsonAsync<ApiErrorDto>(JsonOptions);
         Assert.Equal("authentication_required", error!.Code);
         Assert.NotEmpty(error.Message);
+    }
+
+    [Fact]
+    public async Task AchievementGraph_OnlyHoveringOwnAwardClearsItsPendingAnimation()
+    {
+        using var client = CreateClient();
+        await Login(client, StudentApiFactory.StudentId);
+        var graph = $"/api/student/courses/{StudentApiFactory.CourseId}/2026/achievements/graph";
+        var otherGraph = $"/api/student/courses/{StudentApiFactory.AdditionalCourseId}/2026/achievements/graph";
+        static string? PendingId(XDocument xml, string id) => xml.Root!.Elements("node")
+            .Single(node => (string?)node.Attribute("id") == id)
+            .Element("status")?.Attribute("pendingAwardId")?.Value;
+
+        var initial = XDocument.Parse(await client.GetStringAsync(graph));
+        var first = Guid.Parse(PendingId(initial, "earned")!);
+        Assert.Null(PendingId(initial, "available"));
+        Assert.Null(PendingId(initial, "not-from-db"));
+        var refreshed = await client.PostAsync($"{graph}/refresh", null);
+        var updated = XDocument.Parse(await refreshed.Content.ReadAsStringAsync());
+        var second = Guid.Parse(PendingId(updated, "available")!);
+        Assert.Equal(first.ToString(), PendingId(updated, "earned"));
+        Assert.NotEqual(first, second);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AchievementDbContext>();
+        var peerAward = await db.StudentAchievements.FirstAsync(
+            item => item.StudentID == StudentApiFactory.CoursePeerStudentId);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsync($"{graph}/awards/{peerAward.Id}/viewed", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsync($"{otherGraph}/awards/{second}/viewed", null)).StatusCode);
+        var beforeHover = XDocument.Parse(await client.GetStringAsync(graph));
+        Assert.Equal(second.ToString(), PendingId(beforeHover, "available"));
+
+        var viewed = $"{graph}/awards/{second}/viewed";
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(viewed, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(viewed, null)).StatusCode);
+        var after = XDocument.Parse(await client.GetStringAsync(graph));
+        Assert.Equal(first.ToString(), PendingId(after, "earned"));
+        Assert.Null(PendingId(after, "available"));
+        Assert.Equal("earned", GetNodeStatus(after, "available"));
+        var award = await db.StudentAchievements.AsNoTracking().SingleAsync(item => item.Id == second);
+        Assert.True(award.IsFirstAnimationShown);
+        Assert.False(award.IsNotificationSeen);
     }
 
     [Fact]

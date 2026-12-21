@@ -91,7 +91,10 @@
                 width: effectiveWidth,
                 height: effectiveHeight,
                 showAnalysisControls: true,
-                celebrateUpdates: useRefresh
+                onAwardViewed(awardId) {
+                    graphLibrary.markAwardViewed(courseId, year, awardId)
+                        .catch(error => console.warn('Не удалось сохранить просмотр достижения.', error));
+                }
             };
 
             if (!entry.app) {

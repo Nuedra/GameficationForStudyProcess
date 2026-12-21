@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import GraphComponent from '../src/components/GraphComponent.vue';
 import {
     getLatestCanvasContext,
@@ -57,20 +57,56 @@ describe('GraphComponent', () => {
         expect(earnedNode._color).toBe('#4caf50');
         expect(earnedNode._info).toBe('Достижение получено');
         expect(lockedNode._color).toBe('#cfd8dc');
-        expect(lockedNode._info).toBe('Достижение пока закрыто');
+        expect(lockedNode._info).toBe('Заблокировано');
         expect(lockedNode._label_info).toMatchObject({
             text: '',
             icon: 'lock'
         });
 
         expect(availableEdge._color).toBe('#f9a825');
-        expect(availableEdge._info).toBe('Достижение доступно');
+        expect(availableEdge._info).toBe('Достижение доступно для получения');
         expect(availableEdge._source?._id).toBe('earned-node');
         expect(availableEdge._target?._id).toBe('locked-node');
         expect(lockedEdge._color).toBe('#90a4ae');
         expect(lockedEdge._isEdgeDash).toBe(true);
         expect(lockedEdge._source?._id).toBe('locked-node');
         expect(lockedEdge._target?._id).toBe('earned-node');
+    });
+
+    it.each(['earned', 'available'])('shows %s details but only one word for a locked node', async state => {
+        const xml = achievementGraphXml
+            .replace('<status state="earned" />', '<status state="' + state + '"/>' +
+                '<description>Код &lt;теста&gt;</description><condition>Сдача в срок</condition>')
+            .replace('label="Экзамен"', 'label="Экзамен" info="Тайна"')
+            .replace('<status state="locked" />', '<status state="locked"/>' +
+                '<description>Скрыто</description><condition>Секрет</condition>');
+        const wrapper = await mountGraph(xml);
+        const canvas = wrapper.get('canvas');
+        const tooltip = '[role="tooltip"]';
+        await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        const card = wrapper.get(tooltip);
+        expect(card.classes()).not.toContain('tooltip');
+        expect(card.text()).toContain('Старт');
+        expect(card.get('span').text()).toBe(state === 'earned'
+            ? 'Достижение получено'
+            : 'Достижение доступно для получения');
+        expect(card.get('.graph-description').text()).toBe('Код <теста>');
+        expect(card.text()).toContain('Сдача в срок');
+        await canvas.trigger('mousemove', { clientX: 272, clientY: 130 });
+        expect(wrapper.get(tooltip).text()).toBe('Заблокировано');
+        await canvas.trigger('mouseleave');
+        expect(wrapper.find(tooltip).exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it('clears tooltips on reload and keeps plain XML info outside NIR', async () => {
+        const wrapper = await mountGraph('<graph><node type="circle" id="a" info="Пример">' +
+            '<geometry x="80" y="80" radius="24"/></node></graph>');
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 400, clientY: 300 });
+        expect(wrapper.get('[role="tooltip"]').text()).toBe('Пример');
+        await wrapper.setProps({ xmlData: achievementGraphXml });
+        expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+        wrapper.unmount();
     });
 
     it('centers graph nodes in the viewport after loading XML', async () => {
@@ -223,19 +259,52 @@ describe('GraphComponent', () => {
     it('keeps NIR styles and celebrates only newly earned nodes on refresh', async () => {
         const wrapper = await mountGraph(achievementGraphXml, { celebrateUpdates: true });
         const vm = wrapper.vm as any;
-        expect(vm.graph.getNode('earned-node')._celebrationUntil).toBeUndefined();
+        expect(vm.graph.getNode('earned-node')._celebrating).toBe(false);
         await wrapper.setProps({ xmlData: refreshedAchievementGraphXml });
+        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60000);
         runAnimationFrames();
         const node = vm.graph.getNode('locked-node');
         expect(node._color).toBe('#4caf50');
-        expect(node._celebrationUntil).toBeGreaterThan(performance.now());
-        expect(vm.graph.getNode('earned-node')._celebrationUntil).toBeUndefined();
+        expect(node._celebrating).toBe(true);
+        expect(vm.graph.getNode('earned-node')._celebrating).toBe(false);
         expect(getLatestCanvasContext().calls).toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
-        node._celebrationUntil = 0;
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 272, clientY: 130 });
+        expect(node._celebrating).toBe(false);
+        // The separate hover glow can still request frames while the pointer is over the node.
+        getLatestCanvasContext().calls.length = 0;
+        runAnimationFrames();
+        expect(getLatestCanvasContext().calls).not.toContainEqual({ name: 'set:fillStyle', args: ['#ff7043'] });
+        await wrapper.get('canvas').trigger('mouseleave');
         runAnimationFrames();
         const count = getLatestCanvasContext().calls.length;
         runAnimationFrames();
         expect(getLatestCanvasContext().calls).toHaveLength(count);
+        wrapper.unmount();
+    });
+
+    it('keeps new awards animated until each one is hovered and ignores stale refreshes', async () => {
+        let id = 0;
+        const xml = refreshedAchievementGraphXml.replace(/<status state="earned" \/>/g,
+            () => `<status state="earned" pendingAwardId="award-${++id}" />`);
+        const wrapper = await mountGraph(xml);
+        const vm = wrapper.vm as any;
+        const canvas = wrapper.get('canvas');
+        const active = () => vm.getNodes().map((node: any) => node._celebrating);
+        expect(active()).toEqual([true, true]);
+        await canvas.trigger('mousemove', { clientX: 10, clientY: 10 });
+        expect(wrapper.emitted('award-viewed')).toBeUndefined();
+        await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        await canvas.trigger('mousemove', { clientX: 128, clientY: 130 });
+        expect(active()).toEqual([false, true]);
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Достижение получено');
+        expect(wrapper.emitted('award-viewed')).toEqual([['award-1']]);
+        await wrapper.setProps({ xmlData: xml + '\n' });
+        expect(active()).toEqual([false, true]);
+        await canvas.trigger('mousemove', { clientX: 272, clientY: 130 });
+        expect(active()).toEqual([false, false]);
+        expect(wrapper.emitted('award-viewed')).toEqual([['award-1'], ['award-2']]);
+        await wrapper.setProps({ xmlData: xml.replace('award-1', 'reissued') });
+        expect(active()).toEqual([true, false]);
         wrapper.unmount();
     });
 

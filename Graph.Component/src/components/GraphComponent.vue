@@ -13,7 +13,15 @@
         <canvas class="graph" 
                 ref="graphCanvas">
         </canvas>
-        <div ref="tooltipRef" class="tooltip"></div>
+        <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
+            <strong v-if="tooltip.title">{{ tooltip.title }}</strong>
+            <span :class="tooltip.status">{{ tooltip.message }}</span>
+            <div v-if="tooltip.description" class="graph-description">{{ tooltip.description }}</div>
+            <div v-if="tooltip.condition" class="graph-condition">
+                <strong>Как получить</strong>
+                {{ tooltip.condition }}
+            </div>
+        </div>
         <div v-if="contextMenu.visible"
              class="graph-context-menu"
              :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
@@ -37,11 +45,20 @@
         { id: 'neighbors', label: 'Соседи' },
         { id: 'reachable', label: 'Достижимость' }
     ] as const;
+    interface GraphTooltip {
+        message: string;
+        status?: string;
+        title?: string;
+        description?: string;
+        condition?: string;
+    }
+
     type AnalysisMode = typeof modes[number]['id'];
     type VertexClickMode = 'sticky' | 'toggle';
 
     export default defineComponent({
         name: 'GraphComponent',
+        emits: ['award-viewed'],
 
         props: {
             filePath: String as PropType<string | undefined>,
@@ -80,6 +97,8 @@
                 neighborhoodDialect: null as NeighborhoodDialectConfig | null,
                 analysisMode: 'normal' as AnalysisMode,
                 focusId: '',
+                tooltip: null as GraphTooltip | null,
+                viewedAwards: new Set<string>(),
                 reachabilityOptions: null as ReachabilityOptions | null,
                 contextMenu: { visible: false, x: 0, y: 0, graphX: 0, graphY: 0 },
                 didPan: false,
@@ -613,10 +632,14 @@
                 this.prepareEmptyCanvas();
                 canvas.style.backgroundColor = this.getGraphBackgroundColor(xmlDoc) || '#f5f5f5';
 
-                const previousStates = new Map<string, string>();
+                // Standalone XML can describe status changes without server award IDs.
+                const celebrateOnEarn = new Set<string>();
                 if (this.celebrateUpdates && this.graph) {
                     for (const node of this.graph._nodes) {
-                        if (node._achievementState) previousStates.set(node._id, node._achievementState);
+                        if (node._achievementState && (node._achievementState !== 'earned' ||
+                            (node._celebrating && !node._pendingAwardId))) {
+                            celebrateOnEarn.add(node._id);
+                        }
                     }
                 }
                 if (reuseGraph && this.graph) {
@@ -634,11 +657,10 @@
 
                 this.createNodesFromXml(xmlDoc, customDescriptions);
                 this.createEdgesFromXml(xmlDoc);
-                if (previousStates.size) {
+                if (celebrateOnEarn.size) {
                     for (const node of this.graph._nodes) {
-                        const oldState = previousStates.get(node._id);
-                        if (oldState && oldState !== 'earned' && node._achievementState === 'earned') {
-                            node._celebrationUntil = node._statusAnimationStart + 4000;
+                        if (node._achievementState === 'earned' && celebrateOnEarn.has(node._id)) {
+                            node._celebrating = true;
                         }
                     }
                 }
@@ -662,7 +684,7 @@
                 this.isPanning = false;
                 this.didPan = false;
                 this.hideContextMenu();
-                if (this.tooltipRef) this.tooltipRef.style.display = 'none';
+                this.tooltip = null;
                 if (this.graph) {
                     this.graph.hovered = null;
                     this.graph.clicked = null;
@@ -764,9 +786,9 @@
                     case "earned":
                         return "Достижение получено";
                     case "available":
-                        return "Достижение доступно";
+                        return "Достижение доступно для получения";
                     case "locked":
-                        return "Достижение пока закрыто";
+                        return "Заблокировано";
                     default:
                         return "";
                 }
@@ -890,11 +912,12 @@
                     const background = node.getElementsByTagName("background")[0];
                     const edgeStyle = node.getElementsByTagName("edgeStyle")[0];
                     const labelSettings = node.getElementsByTagName("labelSettings")[0];
-                    const status = this.getStatusState(node);
-                    const isLocked = status === "locked";
-                    const dialectType = type;
                     const flags = this.readNodeStatus(node);
                     const defaultFlag = this.neighborhoodDialect?.vertexTypes.get(type)?.defaultState;
+                    const status = this.getStatusState(node)
+                        ?? ((flags.status ?? defaultFlag)?.trim().toLowerCase() === 'locked' ? 'locked' : undefined);
+                    const isLocked = status === "locked";
+                    const dialectType = type;
                     const flag = status === 'earned' && flags.status === 'new'
                         ? 'new' : status || flags.status || defaultFlag;
 
@@ -928,7 +951,7 @@
                     if (geometry) {
                         const baseParams = {
                             id, type, labelInfo, rotation, isEdgeDash, connectors,
-                            info: info || this.getStatusTooltip(status),
+                            info: status ? this.getStatusTooltip(status) : info,
                             status,
                             image_src, image_scale, image_rotation
                         };
@@ -938,6 +961,21 @@
                         if (nodeObj && this.graph) {
                             nodeObj._dialectType = dialectType;
                             nodeObj._achievementState = status;
+                            if (status === 'earned') {
+                                const awardId = node.querySelector('status')?.getAttribute('pendingAwardId');
+                                if (awardId && !this.viewedAwards.has(awardId)) {
+                                    nodeObj._pendingAwardId = awardId;
+                                    nodeObj._celebrating = true;
+                                }
+                            }
+                            if (status && !isLocked) {
+                                nodeObj._details = {
+                                    description: node.querySelector('description')?.textContent?.trim()
+                                        || node.getAttribute('description')?.trim() || info.trim(),
+                                    condition: node.querySelector('condition')?.textContent?.trim()
+                                        || node.getAttribute('condition')?.trim()
+                                };
+                            }
                             Graph.configureNodeStatus(nodeObj, flag, flags.animation, flags.reaction);
                             this.graph.addNode(nodeObj);
                         }
@@ -1221,7 +1259,7 @@
                         const line = new Graph.Line({
                             id, type, startX, startY, endX, endY, color, label_info: labelInfo,
                             rotation, lineWidth, isEdgeDash, points: internalPoints, status,
-                            info: info || this.getStatusTooltip(status),
+                            info: status === 'locked' ? this.getStatusTooltip(status) : info || this.getStatusTooltip(status),
                             is_corners_rounded, max_radius_of_corners,
                             direction: edge.getAttribute("direction") || undefined
                         }, endArrow, startArrow, targetNode, sourceNode);
@@ -1318,28 +1356,48 @@
                 return `<edge id="${edge.id}" type="${edge.type}" label="${edge.label_info?.text || ''}" />`;
             },
 
+            getTooltip(item: Graph.Node | Graph.Edge | null): GraphTooltip | null {
+                if (!item) return null;
+                if (item._achievementState === 'locked') return { message: 'Заблокировано' };
+                if (item instanceof Graph.Node && item._achievementState) {
+                    return {
+                        title: item._label_info?.text,
+                        status: item._achievementState,
+                        message: this.getStatusTooltip(item._achievementState),
+                        ...item._details
+                    };
+                }
+                return item._info ? { message: item._info } : null;
+            },
+
+            positionTooltip(clientX: number, clientY: number): void {
+                const tooltip = this.tooltipRef;
+                const container = this.containerRef;
+                if (!tooltip || !container) return;
+                const bounds = container.getBoundingClientRect();
+                const place = (cursor: number, size: number, start: number, end: number) => {
+                    const gap = 14;
+                    const preferred = cursor + gap + size <= end ? cursor + gap : cursor - gap - size;
+                    return Math.max(start, Math.min(preferred, end - size));
+                };
+                const x = place(clientX, tooltip.offsetWidth, Math.max(0, bounds.left), Math.min(window.innerWidth, bounds.right));
+                const y = place(clientY, tooltip.offsetHeight, Math.max(0, bounds.top), Math.min(window.innerHeight, bounds.bottom));
+                tooltip.style.left = (x - bounds.left) + 'px';
+                tooltip.style.top = (y - bounds.top) + 'px';
+            },
+
             setupEventListeners(): void {
                 const canvas = this.graphCanvas;
-                if (!canvas || !this.graph) return;
-                if (this.listenersAttached) return;
+                if (!canvas || !this.graph || this.listenersAttached) return;
                 this.listenersAttached = true;
-
-                // Используем ref вместо getElementById
-                const tooltip = this.tooltipRef;
-                const container = this.containerRef; // Используем сохраненный ref контейнера
-
-                //const container = canvas.parentElement; // Получаем родительский контейнер
-
-                if (!tooltip || !container) return;
 
                 canvas.addEventListener("mousemove", (event) => {
                     const rect = canvas!.getBoundingClientRect();
-                    const containerRect = container.getBoundingClientRect();
                     const mouseX = event.clientX - rect.left;
                     const mouseY = event.clientY - rect.top;
 
                     if (this.isPanning && this.graph) {
-                        tooltip.style.display = 'none';
+                        this.tooltip = null;
                         if (event.clientX !== this.lastPanX || event.clientY !== this.lastPanY) this.didPan = true;
                         this.graph.panBy(
                             event.clientX - this.lastPanX,
@@ -1351,20 +1409,25 @@
 
                     const previousHover = this.graph.hovered;
                     this.graph.hovered = this.getObjectAt(mouseX, mouseY);
-
-                    if (this.graph.hovered?._info && this.graph.hovered._info !== "") {
-                        // Позиционируем tooltip относительно контейнера
-                        const tooltipX = event.clientX - containerRect.left + 10;
-                        const tooltipY = event.clientY - containerRect.top + 10;
-
-                        tooltip.textContent = this.graph.hovered._info;
-                        tooltip.style.left = `${tooltipX}px`;
-                        tooltip.style.top = `${tooltipY}px`;
-                        tooltip.style.display = 'block';
-                    } else {
-                        tooltip.style.display = 'none';
+                    const hovered = this.graph.hovered;
+                    if (hovered instanceof Graph.Node && hovered._achievementState === 'earned' &&
+                        (hovered._celebrating || hovered._status === 'new')) {
+                        hovered._celebrating = false;
+                        hovered._status = 'achived';
+                        if (hovered._pendingAwardId) {
+                            this.viewedAwards.add(hovered._pendingAwardId);
+                            this.$emit('award-viewed', hovered._pendingAwardId);
+                            hovered._pendingAwardId = undefined;
+                        }
+                        this.graph.requestRedraw();
                     }
 
+                    if (this.graph.hovered !== previousHover || !this.tooltip) {
+                        this.tooltip = this.getTooltip(this.graph.hovered);
+                    }
+                    if (this.tooltip) {
+                        this.$nextTick(() => this.positionTooltip(event.clientX, event.clientY));
+                    }
                     if (this.graph.hovered !== previousHover) {
                         this.graph.requestRedraw();
                     }
@@ -1387,7 +1450,7 @@
                         this.lastPanX = event.clientX;
                         this.lastPanY = event.clientY;
                         canvas.style.cursor = "grabbing";
-                        tooltip.style.display = 'none';
+                        this.tooltip = null;
                         return;
                     }
 
@@ -1406,7 +1469,7 @@
                     this.graph.hovered = null;
                     this.graph.requestRedraw();
                     canvas.style.cursor = "default";
-                    tooltip.style.display = "none";
+                    this.tooltip = null;
                 });
 
                 canvas.addEventListener("wheel", (event) => {
@@ -1416,6 +1479,7 @@
                     const mouseY = event.clientY - rect.top;
                     const factor = event.deltaY < 0 ? 1.1 : 0.9;
 
+                    this.tooltip = null;
                     this.graph?.zoomAt(mouseX, mouseY, factor);
                 }, { passive: false });
             }
@@ -1547,20 +1611,36 @@
         box-shadow: 0 3px 12px #20304026;
     }
 
-    .tooltip {
+    .graph-tooltip {
         position: absolute;
-        background-color: rgba(0,0,0,0.85);
-        color: white;
-        padding: 8px 12px;
-        border-radius: 4px;
-        font-family: Arial, sans-serif;
-        font-size: 14px;
-        line-height: 1.4;
+        z-index: 10;
         pointer-events: none;
-        z-index: 1000;
-        max-width: 300px;
-        box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-        display: none;
-        transition: opacity 0.2s ease;
+        box-sizing: border-box;
+        width: max-content;
+        max-width: min(320px, 100%, calc(100vw - 20px));
+        overflow-wrap: anywhere;
+        white-space: pre-line;
+        padding: 9px 13px;
+        border-radius: 8px;
+        background: #192638;
+        color: #f8fafc;
+        font: 14px/1.45 Arial, sans-serif;
+        box-shadow: 0 4px 14px #10213633;
+    }
+
+    .graph-tooltip strong {
+        display: block;
+        margin-bottom: 2px;
+    }
+
+    .graph-tooltip > strong { font-size: 15px; }
+    .graph-tooltip .earned { color: #91e6b2; }
+    .graph-tooltip .available { color: #ffda7a; }
+    .graph-description { margin-top: 6px; }
+
+    .graph-condition {
+        margin-top: 8px;
+        padding-top: 7px;
+        border-top: 1px solid #ffffff38;
     }
 </style>

@@ -18,7 +18,7 @@
                 ref="graphComponent"
                 :key="courseId + '-' + year"
                 show-analysis-controls
-                celebrate-updates
+                @award-viewed="onAwardViewed"
                 :xml-data="graphXml"
                 :width="width"
                 :height="height" />
@@ -38,6 +38,7 @@
     import GraphComponent from './GraphComponent.vue';
     import {
         getAchievementGraphXml,
+        markAwardViewed,
         logoutStudent,
         refreshAchievementGraphXml
     } from './achievementGraphApi';
@@ -84,6 +85,14 @@
         },
 
         methods: {
+            async onAwardViewed(awardId: string): Promise<void> {
+                try {
+                    await markAwardViewed(this.courseId, this.year, awardId);
+                } catch (error) {
+                    this.handleError(error);
+                }
+            },
+
             async drawGraph(): Promise<void> {
                 await this.loadGraph(() =>
                     getAchievementGraphXml(this.courseId, this.year),

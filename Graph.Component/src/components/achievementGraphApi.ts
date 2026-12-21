@@ -58,6 +58,20 @@ export async function refreshAchievementGraphXml(
     return response.data;
 }
 
+export async function markAwardViewed(courseId: string, year: number, awardId: string): Promise<void> {
+    const url = `${graphUrl(courseId, year)}/awards/${encodeURIComponent(awardId)}/viewed`;
+    const response = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: await csrfHeaders()
+    });
+    if (!response.ok) {
+        csrfToken = null;
+        throw new Error('Не удалось сохранить просмотр достижения.');
+    }
+}
+
 export async function logoutStudent(): Promise<void> {
     await apiClient.post('/api/auth/logout', undefined, {
         headers: await csrfHeaders()

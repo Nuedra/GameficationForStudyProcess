@@ -44,7 +44,7 @@ export function isNodeAvailableStatus(node: Node | undefined | null): boolean {
 
 export function hasNodeStatusAnimation(node: Node | undefined | null): boolean {
     if (!node) return false;
-    return node._status === 'new' || (node._celebrationUntil ?? 0) > getNow();
+    return node._status === 'new' || node._celebrating;
 }
 
 export function applyNodeStatusCanvasStyle(node: Node, ctx: CanvasRenderingContext2D): void {
