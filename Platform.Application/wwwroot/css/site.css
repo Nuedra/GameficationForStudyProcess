@@ -182,7 +182,8 @@ a, .btn-link {
     text-align: center;
 }
 
-.leaderboard-course-select {
+.leaderboard-course-select,
+.leaderboard-table-wrap {
     max-width: 640px;
     margin-left: auto;
     margin-right: auto;
@@ -193,14 +194,9 @@ a, .btn-link {
     text-align: center;
 }
 
-.leaderboard-table-wrap {
-    max-width: 520px;
-    margin-left: auto;
-    margin-right: auto;
-}
-
 .leaderboard-table {
     border: 1px solid #dee2e6;
+    overflow-wrap: anywhere;
 }
 
 .leaderboard-table th,
@@ -208,10 +204,35 @@ a, .btn-link {
     text-align: center;
 }
 
+.leaderboard-table th:first-child {
+    width: 5rem;
+    white-space: nowrap;
+}
+
+.leaderboard-table :is(th, td):nth-child(2) {
+    text-align: left;
+}
+
 .leaderboard-table th:last-child,
 .leaderboard-table td:last-child {
     width: 8rem;
     white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+    .leaderboard-table {
+        font-size: 0.875rem;
+    }
+
+    .leaderboard-table :is(th, td) {
+        padding-inline: 0.25rem;
+    }
+
+    .leaderboard-table th:first-child,
+    .leaderboard-table th:last-child,
+    .leaderboard-table td:last-child {
+        width: 1%;
+    }
 }
 
 .leaderboard-table thead th {
