@@ -53,6 +53,29 @@ export const wavePreview = {
     </graph>`
 };
 
+const rarities = ['common', 'rare', 'epic', 'legendary'];
+export const coursePreview = {
+    title: 'Получение достижения',
+    description: 'Наведите на каждую из четырёх наград. После последней появится кубок курса.',
+    dialect: '',
+    xml: `<graph>
+    <canvas width="920" height="520"/>
+    <background><fill color="#fafbff"/></background>
+    ${rarities.map((rarity, i) => `
+    <node id="${rarity}" icon="${['attendance-regular', 'lab-good', 'activity-idea', 'test-perfect'][i]}" type="circle" label="${['Обычное', 'Редкое', 'Эпическое', 'Легендарное'][i]}" rarity="${rarity}">
+        <geometry x="${130 + i * 220}" y="260" radius="46"/>
+        <status state="earned" pendingAwardId="preview-${rarity}"/>
+        <labelSettings font="14px Arial" color="white"/>
+    </node>`).join('')}
+    ${rarities.slice(1).map((rarity, i) => `
+    <edge id="to-${rarity}" type="line" source="${rarities[i]}" target="${rarity}" endArrow="triangle">
+        <geometry startX="${176 + i * 220}" startY="260" endX="${304 + i * 220}" endY="260"/>
+        <status state="earned"/>
+        <edgeStyle lineWidth="3"/>
+    </edge>`).join('')}
+    </graph>`
+};
+
 export const previewExamples = [
     { title: 'Достижения NIR', xml: '', dialect: '', description: '' },
     iconPreview,
@@ -329,19 +352,5 @@ export const previewExamples = [
   </edge>
 </graph>`
     },
-    {
-        title: 'Получение достижения',
-        description: 'Наведите курсор на каждую награду, чтобы сравнить эффекты четырёх редкостей.',
-        dialect: '',
-        xml: `<graph>
-  <canvas width="920" height="520"/>
-  <background><fill color="#fafbff"/></background>
-  ${['common', 'rare', 'epic', 'legendary'].map((rarity, i) => `
-  <node id="${rarity}" icon="${['attendance-regular', 'lab-good', 'activity-idea', 'test-perfect'][i]}" type="circle" label="${['Обычное', 'Редкое', 'Эпическое', 'Легендарное'][i]}" rarity="${rarity}">
-    <geometry x="${130 + i * 220}" y="260" radius="46"/>
-    <status state="earned" pendingAwardId="preview-${rarity}"/>
-    <labelSettings font="14px Arial" color="white"/>
-  </node>`).join('')}
-</graph>`
-    },
+    coursePreview,
 ];

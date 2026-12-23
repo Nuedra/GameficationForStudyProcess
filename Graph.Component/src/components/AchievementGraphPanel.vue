@@ -17,6 +17,7 @@
                 v-if="graphXml"
                 ref="graphComponent"
                 :key="courseId + '-' + year"
+                animate-course
                 show-analysis-controls
                 @award-viewed="onAwardViewed"
                 :xml-data="graphXml"

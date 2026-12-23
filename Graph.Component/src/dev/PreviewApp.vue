@@ -23,11 +23,12 @@
                     @click="showRefreshed">
                     После обновления
                 </button>
-                <label v-if="!isWavePreview">
+                <button v-if="isCoursePreview" type="button" class="active" @click="replay++">Повторить анимации</button>
+                <label v-else-if="!isWavePreview">
                     <input type="checkbox" v-model="stickyLabels" />
                     Фиксировать выделение подписи
                 </label>
-                <button type="button" @click="resetViewport">
+                <button v-if="!isCoursePreview" type="button" @click="resetViewport">
                     Сбросить вид
                 </button>
             </div>
@@ -36,12 +37,13 @@
         <section class="graph-stage">
             <GraphComponent
                 ref="graphComponent"
-                :key="exampleIndex"
+                :key="exampleIndex + '-' + replay"
+                :animate-course="isCoursePreview"
                 :show-analysis-controls="exampleIndex === 0 || isWavePreview"
                 :enable-neighbors="!isWavePreview"
                 :dialect-data="example.dialect"
                 celebrate-updates
-                :editable="!isWavePreview"
+                :editable="!isWavePreview && !isCoursePreview"
                 :vertex-click-mode="vertexClickMode"
                 :xml-data="example.xml || graphXml"
                 :width="920" />
@@ -57,7 +59,7 @@
         refreshedPreviewGraphXml
     } from './previewGraphXml';
 
-    import { iconPreview, previewExamples, wavePreview } from './previewExamples';
+    import { coursePreview, iconPreview, previewExamples, wavePreview } from './previewExamples';
 
     type PreviewMode = 'initial' | 'refreshed';
 
@@ -72,8 +74,10 @@
             return {
                 mode: 'initial' as PreviewMode,
                 stickyLabels: false,
+                replay: 0,
                 previewExamples,
                 exampleIndex: location.hash === '#icons' ? previewExamples.indexOf(iconPreview)
+                    : location.hash === '#course' ? previewExamples.indexOf(coursePreview)
                     : location.hash === '#waves' ? previewExamples.indexOf(wavePreview) : 0,
                 graphXml: initialPreviewGraphXml
             };
@@ -83,11 +87,14 @@
             example(): (typeof previewExamples)[number] {
                 return this.previewExamples[this.exampleIndex];
             },
+            isCoursePreview(): boolean {
+                return this.example.title === coursePreview.title;
+            },
             isWavePreview(): boolean {
                 return this.example.title === wavePreview.title;
             },
             vertexClickMode(): 'toggle' | 'sticky' | 'none' {
-                if (this.isWavePreview) return 'none';
+                if (this.isWavePreview || this.isCoursePreview) return 'none';
                 return this.stickyLabels ? 'sticky' : 'toggle';
             },
             statusText(): string {

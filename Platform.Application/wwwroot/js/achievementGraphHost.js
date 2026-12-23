@@ -100,6 +100,7 @@
                 xmlData: xml,
                 width: effectiveWidth,
                 height: effectiveHeight,
+                animateCourse: true,
                 showAnalysisControls: true,
                 showViewportControls: true,
                 enableNeighbors: false,

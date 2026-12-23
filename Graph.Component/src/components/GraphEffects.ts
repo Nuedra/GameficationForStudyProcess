@@ -131,12 +131,13 @@ const burstStyles = {
 export class AwardBurst {
     static readonly duration = 1800;
     readonly startedAt = getNow();
+    private readonly rarity: keyof typeof burstStyles;
     private readonly style;
     private readonly particles;
 
     constructor(rarity?: string) {
-        this.style = rarity === 'rare' || rarity === 'epic' || rarity === 'legendary'
-            ? burstStyles[rarity] : burstStyles.common;
+        this.rarity = rarity === 'rare' || rarity === 'epic' || rarity === 'legendary' ? rarity : 'common';
+        this.style = burstStyles[this.rarity];
         // Выбираем траектории один раз, чтобы движение не зависело от частоты кадров.
         const count = this.style.count;
         this.particles = Array.from({ length: count }, (_, i) => {
@@ -162,6 +163,81 @@ export class AwardBurst {
         const elapsed = now - this.startedAt;
         const t = elapsed < 300 ? elapsed / 300 : Math.max(0, (750 - elapsed) / 450);
         return 1 + 0.2 * t * t * (3 - 2 * t);
+    }
+
+    private drawHalo(ctx: CanvasRenderingContext2D, radius: number, reach: number, t: number): void {
+        if (t <= 0 || t >= 1) return;
+        const intensity = Math.sin(Math.PI * t);
+        const r = radius + 6 + reach * 0.26 * intensity;
+        ctx.save();
+        ctx.globalAlpha = intensity;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        if (this.rarity === 'common') {
+            // Короткие серебристые блики по краю медали.
+            ctx.strokeStyle = '#9bafc7';
+            ctx.lineWidth = 1.5;
+            ctx.fillStyle = '#f6faff';
+            for (let i = 0; i < 4; i++) {
+                const angle = Math.PI * (i / 2 + 0.25);
+                const x = r * Math.cos(angle), y = r * Math.sin(angle);
+                const size = intensity * (i % 2 ? 6 : 9);
+                ctx.moveTo(x, y - size);
+                ctx.quadraticCurveTo(x, y, x + size, y);
+                ctx.quadraticCurveTo(x, y, x, y + size);
+                ctx.quadraticCurveTo(x, y, x - size, y);
+                ctx.quadraticCurveTo(x, y, x, y - size);
+            }
+            ctx.fill();
+        } else if (this.rarity === 'rare') {
+            // Две дуги обгоняют расходящиеся волны.
+            ctx.strokeStyle = '#268cff';
+            for (let i = 0; i < 2; i++) {
+                const angle = Math.PI * (i + 2 * t);
+                ctx.moveTo(r * Math.cos(angle), r * Math.sin(angle));
+                ctx.arc(0, 0, r, angle, angle + 1.65);
+            }
+        } else if (this.rarity === 'epic') {
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = '#ae58ed';
+            for (const direction of [-1, 1]) {
+                for (let i = 0; i < 6; i++) {
+                    const angle = i * Math.PI / 3 + direction * (0.25 + 1.2 * t);
+                    const x = r * 1.1 * Math.cos(angle), y = r * 1.1 * Math.sin(angle);
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+            }
+        } else {
+            ctx.strokeStyle = '#ffb21a';
+            for (let i = 0; i < 24; i++) {
+                const angle = i * Math.PI / 12 + t * 0.2;
+                const end = r + reach * (i % 2 ? 0.2 : 0.56) * intensity;
+                ctx.moveTo(r * Math.cos(angle), r * Math.sin(angle));
+                ctx.lineTo(end * Math.cos(angle), end * Math.sin(angle));
+            }
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    private particlePath(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, t: number): void {
+        ctx.beginPath();
+        if (this.rarity === 'common') {
+            ctx.arc(x, y, size, 0, Math.PI * 2);
+            return;
+        }
+        const points = this.rarity === 'legendary' ? 5 : 4;
+        for (let i = 0; i < points * 2; i++) {
+            const angle = i * Math.PI / points + t * Math.PI - Math.PI / 2;
+            const r = size * (i % 2 ? 0.66 : 1.85);
+            const px = x + Math.cos(angle) * r, py = y + Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
     }
 
     draw(ctx: CanvasRenderingContext2D, center: EffectCenter, scale: number, now: number): void {
@@ -203,17 +279,19 @@ export class AwardBurst {
             ctx.stroke();
         }
 
+        this.drawHalo(ctx, radius, reach, (elapsed - 200) / 1150);
         if (elapsed >= 400) {
             for (const particle of this.particles) {
                 const t = (elapsed - 400) / particle.lifetime;
                 if (t >= 1) continue;
                 const distance = (radius + reach * particle.reach) * (1 - (1 - t) ** 3);
-                const x = particle.dx * distance;
-                const y = particle.dy * distance + 18 * t * t;
+                const turn = this.rarity === 'epic' ? 1.7 * t : this.rarity === 'rare' ? -0.5 * t : 0;
+                const x = (particle.dx * Math.cos(turn) - particle.dy * Math.sin(turn)) * distance;
+                const fall = this.rarity === 'legendary' ? 90 * t * t - 34 * t : 18 * t * t;
+                const y = (particle.dy * Math.cos(turn) + particle.dx * Math.sin(turn)) * distance + fall;
                 const size = particle.size * (1 - t * 0.85);
                 ctx.globalAlpha = Math.min(1, t * 12, 2 * (1 - t));
-                ctx.beginPath();
-                ctx.arc(x, y, size, 0, Math.PI * 2);
+                this.particlePath(ctx, x, y, size, t);
                 ctx.fillStyle = color;
                 ctx.fill();
                 ctx.lineWidth = 1;

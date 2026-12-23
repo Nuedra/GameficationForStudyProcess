@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import GraphComponent from '../src/components/GraphComponent.vue';
 import { achievementIcons, achievementIconGroups, getAchievementIcon } from '../src/components/achievementIcons';
-import { iconPreview, wavePreview } from '../src/dev/previewExamples';
+import { coursePreview, iconPreview, wavePreview } from '../src/dev/previewExamples';
 import {
     getLatestCanvasContext,
     runAnimationFrames
@@ -676,6 +676,8 @@ describe('GraphComponent', () => {
         expect(calls.filter(c => c.name === 'set:strokeStyle' && c.args[0] === color)).toHaveLength(waves);
         const burst = calls.slice(calls.findIndex(c => c.name === 'set:strokeStyle' && c.args[0] === color));
         expect(burst.filter(c => c.name === 'set:fillStyle' && c.args[0] === color)).toHaveLength(count);
+        const halo = { common: '#9bafc7', rare: '#268cff', epic: '#ae58ed', legendary: '#ffb21a' };
+        expect(burst).toContainEqual({ name: 'set:strokeStyle', args: [halo[rarity]] });
         await hover();
         expect(node._awardBurst.startedAt).toBe(1000);
         clock.mockReturnValue(2800);
@@ -687,15 +689,96 @@ describe('GraphComponent', () => {
         wrapper.unmount();
     });
 
+    it('reveals connected achievements in order only on the first visit per course and tab', async () => {
+        mockIcons();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const props = { animateCourse: true, cameraKey: 'student:course-1:2026' };
+        const wrapper = await mountGraph(coursePreview.xml, props);
+        const vm = wrapper.vm as any;
+        const canvas = wrapper.get('canvas');
+        clock.mockReturnValue(250);
+        runAnimationFrames();
+        expect(vm.getObjectAt(130, 260)?._id).toBe('common');
+        expect(vm.getObjectAt(790, 260)).toBeNull();
+        await canvas.trigger('mousemove', { clientX: 790, clientY: 260 });
+        expect(wrapper.emitted('award-viewed')).toBeUndefined();
+        clock.mockReturnValue(1300);
+        runAnimationFrames();
+        expect(vm.getObjectAt(790, 260)?._id).toBe('legendary');
+        expect(vm.graph.entrance).toBeUndefined();
+        await wrapper.setProps({ xmlData: coursePreview.xml + ' ' });
+        expect(vm.getObjectAt(790, 260)?._id).toBe('legendary');
+        wrapper.unmount();
+        const again = await mountGraph(coursePreview.xml, props);
+        expect((again.vm as any).graph.entrance).toBeUndefined();
+        again.unmount();
+        const other = await mountGraph(coursePreview.xml, { ...props, cameraKey: 'student:course-2:2026' });
+        expect((other.vm as any).graph.entrance).toBeDefined();
+        other.unmount();
+        sessionStorage.clear();
+    });
+
+    it('skips the intro for notifications and stops it when the student zooms', async () => {
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" awardId="a1"');
+        const focused = await mountGraph(xml, { animateCourse: true, targetAwardId: 'a1' });
+        expect((focused.vm as any).graph.entrance).toBeUndefined();
+        focused.unmount();
+        const wrapper = await mountGraph(xml, { animateCourse: true });
+        const vm = wrapper.vm as any;
+        expect(vm.graph.entrance).toBeDefined();
+        vm.zoomFromCenter(1.25);
+        expect(vm.graph.entrance).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it('celebrates the whole course once after the last pending award, ignoring hidden nodes', async () => {
+        let id = 0;
+        const xml = refreshedAchievementGraphXml.replace(/<status state="earned" \/>/g,
+            () => `<status state="earned" pendingAwardId="award-${++id}"/>`)
+            .replace('</graph>', '<node id="hidden" type="circle"><geometry x="1" y="2" radius="1"/><status state="locked" flag="hidden"/></node></graph>');
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+        const wrapper = await mountGraph(xml, { animateCourse: true });
+        clock.mockReturnValue(1500);
+        runAnimationFrames();
+        const hover = (clientX: number) => wrapper.get('canvas').trigger('mousemove', { clientX, clientY: 130 });
+        await hover(272);
+        expect(wrapper.find('.course-finale').exists()).toBe(false);
+        await hover(127);
+        const finale = wrapper.get('.course-finale');
+        expect(finale.text()).toContain('Все достижения получены');
+        expect(finale.attributes('style')).toContain('1800ms');
+        expect(wrapper.emitted('award-viewed')).toEqual([['award-2'], ['award-1']]);
+        await finale.trigger('animationend');
+        await hover(272);
+        expect(wrapper.find('.course-finale').exists()).toBe(false);
+        await wrapper.setProps({ xmlData: xml + ' ' });
+        await hover(127);
+        expect(wrapper.find('.course-finale').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it.each(['locked', 'available'])('does not finish a course with an outstanding %s award', async state => {
+        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"')
+            .replace('state="locked"', `state="${state}"`);
+        const wrapper = await mountGraph(xml, { animateCourse: true });
+        (wrapper.vm as any).graph.finishEntrance();
+        await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
+        expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        expect(wrapper.find('.course-finale').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
     it('acknowledges the award without a burst when reduced motion is requested', async () => {
         vi.stubGlobal('matchMedia', () => ({ matches: true }));
-        const xml = achievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"');
-        const wrapper = await mountGraph(xml);
+        const xml = refreshedAchievementGraphXml.replace('state="earned"', 'state="earned" pendingAwardId="a1"');
+        const wrapper = await mountGraph(xml, { animateCourse: true });
+        expect((wrapper.vm as any).graph.entrance).toBeUndefined();
         await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
         const node = (wrapper.vm as any).graph.getNode('earned-node');
         expect(node._celebrating).toBe(false);
         expect(node._awardBurst).toBeUndefined();
         expect(wrapper.emitted('award-viewed')).toEqual([['a1']]);
+        expect(wrapper.find('.course-finale').exists()).toBe(false);
         wrapper.unmount();
     });
 

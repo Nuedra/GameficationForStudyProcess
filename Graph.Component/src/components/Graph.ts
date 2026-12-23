@@ -4,6 +4,7 @@
     drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawEdgePulse
 } from './GraphEffects';
 import { getAchievementIcon, type AchievementIconId } from './achievementIcons';
+import { TreeEntrance } from './TreeEntrance';
 import { completedBranch, GraphWave } from './GraphWave';
 import { AchievementIconLabel } from './achievementIconLabel';
 
@@ -413,6 +414,7 @@ export class Graph {
     private _neighborhoodEffects = new Map<string, NeighborhoodRenderEffect>();
     private _reachabilityEffects = new Map<string, NeighborhoodRenderEffect>();
     private waves: GraphWave[] = [];
+    private entrance?: TreeEntrance;
     hovered: GraphItem | null = null;
     clicked: GraphItem | null = null;
     private _canvas: HTMLCanvasElement | null = null;
@@ -826,6 +828,26 @@ export class Graph {
         }
     }
 
+    revealTree(): void {
+        const nodes = this._nodes.filter(node => node._achievementState && !isNodeHiddenStatus(node));
+        if (!nodes.length) return;
+        this.entrance = new TreeEntrance(nodes, this._edges);
+        this.requestRedraw();
+    }
+
+    finishEntrance(): void {
+        if (!this.entrance) return;
+        this.entrance = undefined;
+        this.requestRedraw();
+    }
+
+    // Фильтры просмотра не меняют состав курса. Учитываем только статус из XML.
+    hasCompletedCourse(): boolean {
+        const course = this._nodes.filter(node => node._achievementState && !isNodeHiddenStatus(node));
+        return course.length > 0 && course.every(node =>
+            node._achievementState === 'earned' && !hasNodeStatusAnimation(node));
+    }
+
     celebrateBranch(source: Node): void {
         if (!source._awardBurst) return;
         const branch = completedBranch(source, this._edges);
@@ -899,6 +921,10 @@ export class Graph {
 
         const now = performance.now();
         this.advanceUnlocks(now);
+        if (this.entrance) {
+            if (this.entrance.advance(now)) this.requestRedraw();
+            else this.entrance = undefined;
+        }
         if (this.waves.length) {
             this.waves = this.waves.filter(wave => wave.advance(now));
             if (this.waves.length) this.requestRedraw();
@@ -918,14 +944,17 @@ export class Graph {
         for (const node of this._nodes) {
             if (node._awardBurst?.finished(now)) node._awardBurst = undefined;
             if (this.isItemHidden(node)) continue;
+            const reveal = this.entrance?.opacity(node) ?? 1;
+            if (!reveal) continue;
             const effect = this.getRenderEffect(node);
             const originalColor = node._color;
             ctx.save();
             try {
-                if (node._awardBurst) {
-                    const scale = node._awardBurst.nodeScale(now);
+                if (reveal < 1 || node._awardBurst) {
+                    const scale = node._awardBurst?.nodeScale(now) ?? (0.78 + 0.22 * reveal);
+                    ctx.globalAlpha = reveal;
                     const center = this.getEffectCenter(node);
-                    if (scale > 1 && center) {
+                    if (scale !== 1 && center) {
                         ctx.translate(center.x, center.y);
                         ctx.scale(scale, scale);
                         ctx.translate(-center.x, -center.y);
@@ -951,6 +980,7 @@ export class Graph {
             if ((!celebrate && !showRing && !burst && !this.waves.length) || this.isItemHidden(node)) continue;
             const center = this.getEffectCenter(node);
             if (!center) continue;
+            if (this.entrance && this.entrance.opacity(node) < 1) continue;
             if (celebrate) drawNodeStatusAnimation(node, ctx, center);
             if (showRing && effect) drawNodeNeighborhoodAnimation(center, ctx, effect);
             for (const wave of this.waves) wave.drawNode(ctx, node, center, this.viewportScale);
@@ -961,6 +991,12 @@ export class Graph {
     }
 
     private drawItem(item: GraphItem, ctx: CanvasRenderingContext2D): void {
+        const fade = this.entrance && item instanceof Edge ? this.entrance.opacity(item) : 1;
+        if (!fade) return;
+        if (fade < 1) {
+            ctx.save();
+            ctx.globalAlpha = fade;
+        }
         if (item === this.clicked && !(item instanceof Node && item._achievementState)) {
             item.draw_clicked(ctx);
         } else if (item === this.hovered) {
@@ -968,6 +1004,7 @@ export class Graph {
         } else {
             item.draw_canvas(ctx);
         }
+        if (fade < 1) ctx.restore();
     }
 
     isItemHidden(item: GraphItemBase | null | undefined): boolean {
@@ -1314,6 +1351,7 @@ export class Graph {
         for (const items of [this._nodes, this._edges]) {
             for (let index = items.length - 1; index >= 0; index--) {
                 const item = items[index];
+                if (this.entrance && this.entrance.opacity(item) < 0.5) continue;
                 if (!this.isItemHidden(item) && item.is_inside(x, y)) return item;
             }
         }
@@ -1359,6 +1397,7 @@ export class Graph {
         this._neighborhoodEffects.clear();
         this._reachabilityEffects.clear();
         this.waves = [];
+        this.entrance = undefined;
         this.hovered = null;
         this.clicked = null;
         this._nodes = [];

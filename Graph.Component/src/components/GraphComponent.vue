@@ -30,7 +30,7 @@
             <AchievementCollection :key="view" :nodes="graph._nodes" :view="view" :rarity-labels="rarityLabels"
                                    @locate="locateAchievement"/>
         </div>
-        <div v-show="view === 'tree'" ref="surface" :class="{ 'graph-surface': showViewportControls }"
+        <div v-show="view === 'tree'" ref="surface" class="tree-viewport" :class="{ 'graph-surface': showViewportControls }"
              :style="showViewportControls && !fullscreen ? { aspectRatio: (width || xmlCanvasWidth) + ' / ' + (height || xmlCanvasHeight) } : undefined">
             <canvas class="graph" ref="graphCanvas" tabindex="0"
                     aria-label="Граф достижений. Колесо прокручивает граф, левая кнопка мыши перемещает его. Плюс и минус меняют масштаб, ноль вписывает граф."
@@ -38,6 +38,7 @@
                     @keydown="onViewportKey" @wheel="scrollGraph"
                     @pointerdown="startPan" @pointermove="movePan"
                     @pointerup="endPan" @pointercancel="endPan" @lostpointercapture="endPan"></canvas>
+            <CourseCelebration v-if="courseComplete" :delay="awardDuration" @finished="courseComplete = false"/>
         </div>
         <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
             <div v-if="tooltip.title || tooltip.rarity" class="graph-tooltip-heading">
@@ -68,6 +69,7 @@
     import { getAchievementIcon } from './achievementIcons';
     import { AwardBurst, type EffectCenter } from './GraphEffects';
     import GraphViewportControls from './GraphViewportControls.vue';
+    import CourseCelebration from './CourseCelebration.vue';
     import AchievementCollection from './AchievementCollection.vue';
     import AchievementDisplayControls from './AchievementDisplayControls.vue';
     import { displayPreferences, readPreference, storePreference, type AchievementView } from './graphPreferences';
@@ -96,7 +98,7 @@
 
     export default defineComponent({
         name: 'GraphComponent',
-        components: { GraphViewportControls, AchievementCollection, AchievementDisplayControls },
+        components: { CourseCelebration, GraphViewportControls, AchievementCollection, AchievementDisplayControls },
         emits: ['award-viewed', 'toggle-theme'],
 
         props: {
@@ -118,6 +120,7 @@
             cameraKey: String,
             editable: Boolean,
             celebrateUpdates: Boolean,
+            animateCourse: Boolean,
             targetAwardId: String,
             width: {
                 type: Number,
@@ -149,6 +152,9 @@
                 cameraTimer: null as number | null,
                 graph: null as any,
                 fullscreen: false,
+                entranceChecked: false,
+                courseComplete: false,
+                awardDuration: AwardBurst.duration,
                 viewportScale: 1,
                 resizeObserver: null as ResizeObserver | null,
                 dialect: null as Dialect.Dialect | null,
@@ -210,6 +216,22 @@
         },
 
         methods: {
+            revealFirstTree(): void {
+                if (!this.animateCourse || this.entranceChecked || this.view !== 'tree' || !this.graph?._nodes.length) return;
+                this.entranceChecked = true;
+                if (this.targetAwardId || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+                if (this.cameraKey) {
+                    const key = this.cameraKey + ':intro';
+                    try {
+                        if (sessionStorage.getItem(key)) return;
+                        sessionStorage.setItem(key, '1');
+                    } catch {
+                        // При запрете хранилища показываем один раз за время жизни компонента.
+                    }
+                }
+                this.graph.revealTree();
+            },
+
             selectView(view: AchievementView): void {
                 if (this.view === view) return;
                 this.endPan();
@@ -220,13 +242,17 @@
                 if (!this.graph) return;
                 this.graph.hovered = null;
                 this.graph.suspended = view !== 'tree';
+                this.courseComplete = false;
+                this.graph.finishEntrance();
                 if (view === 'tree') this.$nextTick(() => {
                     this.handleCanvasSizeChange();
+                    this.revealFirstTree();
                     this.graph?.requestRedraw();
                 });
             },
 
             async locateAchievement(id: string): Promise<void> {
+                this.entranceChecked = true;
                 this.selectView('tree');
                 await this.$nextTick();
                 const node = this.graph?.getNode(id);
@@ -236,6 +262,7 @@
                 this.graph.clicked = null;
                 this.focusId = id;
                 this.refreshEffects();
+                this.graph.finishEntrance();
                 this.graph.centerOnNode(node);
                 this.viewportScale = this.graph.viewportScale;
                 this.graphCanvas?.focus({ preventScroll: true });
@@ -288,6 +315,7 @@
 
             setAnalysisMode(mode: AnalysisMode): void {
                 if (mode === 'neighbors' && !this.enableNeighbors) return;
+                this.graph?.finishEntrance();
                 if (this.graph) this.graph.clicked = null;
                 this.clearFocus(mode);
             },
@@ -496,6 +524,7 @@
                 if (!canvas || !this.graph) return;
 
                 this.tooltip = null;
+                this.graph.finishEntrance();
                 this.graph.fitViewportToNodes(canvas.width, canvas.height);
                 this.viewportScale = this.graph.viewportScale;
                 this.scheduleCameraSave();
@@ -510,6 +539,7 @@
                 if (!this.graph) return;
                 this.tooltip = null;
                 this.graph.hovered = null;
+                this.graph.finishEntrance();
                 this.graph.zoomAt(x, y, factor);
                 this.viewportScale = this.graph.viewportScale;
                 this.scheduleCameraSave();
@@ -528,6 +558,7 @@
                 this.tooltip = null;
                 this.hideContextMenu();
                 this.graph.hovered = null;
+                this.graph.finishEntrance();
                 const moved = this.graph.panBy(dx, dy);
                 if (moved) this.scheduleCameraSave();
                 return moved;
@@ -944,6 +975,7 @@
                     this.graph.restoreCamera(readPreference<Graph.GraphCamera>(this.cameraKey));
                 }
                 this.viewportScale = this.graph.viewportScale;
+                this.revealFirstTree();
                 this.setupEnhancedClickHandlers();
                 this.setupEventListeners();
             },
@@ -957,6 +989,7 @@
             },
 
             resetInteractiveState(): void {
+                this.courseComplete = false;
                 this.focusId = '';
                 this.endPan();
                 this.didPan = false;
@@ -1695,8 +1728,10 @@
                         hovered._celebrating = false;
                         hovered._status = 'achived';
                         if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                            this.graph.finishEntrance();
                             hovered._awardBurst = new AwardBurst(hovered._details?.rarity);
                             this.graph.celebrateBranch(hovered);
+                            if (this.animateCourse && this.graph.hasCompletedCourse()) this.courseComplete = true;
                         }
                         this.graph.startUnlocks(hovered);
                         if (hovered._pendingAwardId) {
@@ -1855,8 +1890,9 @@
         padding: 12px 0;
     }
 
+    .tree-viewport { position: relative; }
+
     .graph-surface {
-        position: relative;
         width: 100%;
         min-height: min(320px, 50vh);
         overflow: hidden;
