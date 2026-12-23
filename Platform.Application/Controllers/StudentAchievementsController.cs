@@ -46,7 +46,7 @@ public sealed class StudentAchievementsController(
             year,
             cancellationToken);
 
-        return ToActionResult(result);
+        return ToActionResult(result.Status, result.Xml);
     }
 
     /// <summary>
@@ -81,19 +81,35 @@ public sealed class StudentAchievementsController(
             year,
             cancellationToken);
 
-        return ToActionResult(result);
+        return ToActionResult(result.Status, result.Xml);
     }
 
-    private IActionResult ToActionResult(StudentAchievementGraphQueryResult result)
+    /// <summary>Отмечает просмотр студентом анимации конкретной награды.</summary>
+    [HttpPost("graph/awards/{awardId:guid}/viewed")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> MarkAwardViewed(
+        Guid courseId, int year, Guid awardId, CancellationToken cancellationToken)
     {
-        return result.Status switch
+        if (!User.TryGetUserId(out var studentId))
+            return Unauthorized(ApiErrors.AuthenticationRequired);
+
+        var status = await studentAchievementGraphService.MarkAwardViewedAsync(
+            studentId, courseId, year, awardId, cancellationToken);
+        return ToActionResult(status);
+    }
+
+    private IActionResult ToActionResult(StudentAchievementGraphQueryStatus status, string? xml = null)
+    {
+        return status switch
         {
             StudentAchievementGraphQueryStatus.Success =>
-                Content(result.Xml!, "application/xml", Encoding.UTF8),
+                xml is null ? NoContent() : Content(xml, "application/xml", Encoding.UTF8),
             StudentAchievementGraphQueryStatus.StudentNotFound =>
                 Unauthorized(ApiErrors.AuthenticationRequired),
             StudentAchievementGraphQueryStatus.CourseNotFound =>
                 NotFound(ApiErrors.CourseNotFound),
+            StudentAchievementGraphQueryStatus.AwardNotFound =>
+                NotFound(ApiErrors.AchievementAwardNotFound),
             StudentAchievementGraphQueryStatus.AccessDenied =>
                 StatusCode(StatusCodes.Status403Forbidden, ApiErrors.CourseAccessDenied),
             StudentAchievementGraphQueryStatus.TemplateNotFound =>

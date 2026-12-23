@@ -1,25 +1,128 @@
 ﻿<template>
-    <div class="graph-container">
-        <canvas class="graph" 
-                ref="graphCanvas">
-        </canvas>
-        <div ref="tooltipRef" class="tooltip"></div>
+    <div class="graph-container" :class="{ 'graph-fullscreen': fullscreen, 'graph-dark': dark }"
+         @click="hideContextMenu" @keydown.esc="!fullscreen && clearFocus()">
+        <Teleport v-if="displayTarget" :to="displayTarget" :disabled="fullscreen">
+            <AchievementDisplayControls :view="view" :dark="dark" :show-theme="!appTheme || fullscreen" :class="{ 'graph-dark': dark }"
+                @select="selectView" @theme="toggleTheme"/>
+        </Teleport>
+        <Teleport v-if="showAnalysisControls || showViewportControls" :to="controlsTarget || 'body'"
+                  :disabled="!controlsTarget || fullscreen">
+            <div class="graph-tools" :class="{ 'graph-dark': dark }" @keydown="onViewportKey" @keydown.esc.stop="!fullscreen && clearFocus()" @click="hideContextMenu">
+                <template v-if="showAnalysisControls && view === 'tree'">
+                    <div class="graph-modes" role="group" aria-label="Режим просмотра графа">
+                        <button v-for="mode in modes" :key="mode.id" type="button"
+                                :aria-pressed="analysisMode === mode.id"
+                                @click="setAnalysisMode(mode.id)">{{ mode.label }}</button>
+                    </div>
+                    <div v-if="analysisMode === 'normal' && focusId" class="graph-modes">
+                        <button type="button" @click="clearFocus()">Показать всё дерево</button>
+                    </div>
+                    <span v-if="analysisMode !== 'normal'" class="graph-hint" aria-live="polite">
+                        {{ analysisHint }}
+                    </span>
+                </template>
+                <GraphViewportControls v-if="showViewportControls && graph"
+                    :scale="viewportScale" :min-scale="graph.minScale" :max-scale="graph.maxScale"
+                    :fullscreen="fullscreen" :show-zoom="view === 'tree'" @zoom="zoomFromCenter" @fit="fitGraphToCanvas" @fullscreen="toggleFullscreen"/>
+            </div>
+        </Teleport>
+        <div v-if="view !== 'tree' && graph" class="collection-viewport">
+            <AchievementCollection :key="view" :nodes="graph._nodes" :view="view" :rarity-labels="rarityLabels"
+                                   @locate="locateAchievement"/>
+        </div>
+        <div v-show="view === 'tree'" ref="surface" class="tree-viewport" :class="{ 'graph-surface': showViewportControls }"
+             :style="showViewportControls && !fullscreen ? { aspectRatio: (width || xmlCanvasWidth) + ' / ' + (height || xmlCanvasHeight) } : undefined">
+            <canvas class="graph" ref="graphCanvas" tabindex="0"
+                    aria-label="Граф достижений. Колесо прокручивает граф, левая кнопка мыши перемещает его. Плюс и минус меняют масштаб, ноль вписывает граф."
+                    :class="{ 'is-panning': panPointer !== null }"
+                    @keydown="onViewportKey" @wheel="scrollGraph"
+                    @pointerdown="startPan" @pointermove="movePan"
+                    @pointerup="endPan" @pointercancel="endPan" @lostpointercapture="endPan"></canvas>
+            <CourseCelebration v-if="courseComplete" :delay="awardDuration" @finished="courseComplete = false"/>
+        </div>
+        <div v-if="tooltip" ref="tooltipRef" class="graph-tooltip" role="tooltip">
+            <div v-if="tooltip.title || tooltip.rarity" class="graph-tooltip-heading">
+                <strong v-if="tooltip.title">{{ tooltip.title }}</strong>
+                <small v-if="tooltip.rarity && rarityLabels.has(tooltip.rarity)"
+                       class="graph-rarity" :data-rarity="tooltip.rarity">{{ rarityLabels.get(tooltip.rarity) }}</small>
+            </div>
+            <span :class="tooltip.status">{{ tooltip.message }}</span>
+            <div v-if="tooltip.description" class="graph-description">{{ tooltip.description }}</div>
+            <div v-if="tooltip.status === 'available' && tooltip.condition" class="graph-condition">
+                <strong>Как получить</strong>
+                {{ tooltip.condition }}
+            </div>
+        </div>
+        <div v-if="contextMenu.visible"
+             class="graph-context-menu"
+             :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+             @click.stop
+             @contextmenu.prevent>
+            <button type="button" @click="createCircleFromContextMenu">Добавить круг</button>
+        </div>
     </div>
 </template>
 
 <script lang="ts">
-    import { defineComponent, markRaw, ref, PropType, watch } from 'vue';
+    import { defineComponent, markRaw, ref, PropType } from 'vue';
     import * as Graph from './Graph';
+    import { getAchievementIcon } from './achievementIcons';
+    import { canvasViewport, sizeCanvas } from './canvasViewport';
+    import { AwardBurst, type EffectCenter } from './GraphEffects';
+    import GraphViewportControls from './GraphViewportControls.vue';
+    import CourseCelebration from './CourseCelebration.vue';
+    import AchievementCollection from './AchievementCollection.vue';
+    import AchievementDisplayControls from './AchievementDisplayControls.vue';
+    import { displayPreferences, readPreference, storePreference, type AchievementView } from './graphPreferences';
     import * as Dialect from './Dialect';
+    import { parseNeighborhoodDialect, type NeighborhoodDialectConfig } from './DialectNeighborhood';
+    import { NeighborhoodAutomaton } from './NeighborhoodAutomaton';
+    import { ReachabilityAnalyzer, type ReachabilityOptions } from './ReachabilityAnalyzer';
+
+    const modes = [
+        { id: 'normal', label: 'Общий вид' },
+        { id: 'neighbors', label: 'Соседи' },
+        { id: 'reachable', label: 'Достижимость' }
+    ] as const;
+    interface GraphTooltip {
+        burstArea?: EffectCenter;
+        message: string;
+        status?: string;
+        title?: string;
+        rarity?: string;
+        description?: string;
+        condition?: string;
+    }
+
+    type AnalysisMode = typeof modes[number]['id'];
+    type VertexClickMode = 'sticky' | 'toggle' | 'none';
 
     export default defineComponent({
         name: 'GraphComponent',
+        components: { CourseCelebration, GraphViewportControls, AchievementCollection, AchievementDisplayControls },
+        emits: ['award-viewed', 'toggle-theme'],
 
         props: {
             filePath: String as PropType<string | undefined>,
             xmlData: String as PropType<string | undefined>,
             dialectData: String as PropType<string | undefined>,
-            // ОПЦИОНАЛЬНЫЕ параметры размера
+            vertexClickMode: {
+                type: String as PropType<VertexClickMode>,
+                default: 'toggle',
+                validator: (value: string) => ['sticky', 'toggle', 'none'].includes(value)
+            },
+            showAnalysisControls: Boolean,
+            showViewportControls: Boolean,
+            enableNeighbors: { type: Boolean, default: true },
+            controlsTarget: String,
+            displayTarget: String,
+            appTheme: String as PropType<'dark' | 'light'>,
+            preferencesKey: String,
+            cameraKey: String,
+            editable: Boolean,
+            celebrateUpdates: Boolean,
+            animateCourse: Boolean,
+            targetAwardId: String,
             width: {
                 type: Number,
                 default: undefined
@@ -30,65 +133,45 @@
             }
         },
 
-        setup(props) {
-            const graphCanvas = ref<HTMLCanvasElement | null>(null);
-            const tooltipRef = ref<HTMLDivElement | null>(null);
-
-            // Отслеживаем изменение ширины
-            watch(() => props.width, (newWidth, oldWidth) => {
-                if (newWidth !== oldWidth && newWidth !== undefined) {
-                    console.log('Width changed:', newWidth);
-                    // Здесь можно вызвать метод обновления размера
-                    // emit('size-change', { width: newWidth, height: props.height });
-                }
-            });
-
-            // Отслеживаем изменение высоты
-            watch(() => props.height, (newHeight, oldHeight) => {
-                if (newHeight !== oldHeight && newHeight !== undefined) {
-                    console.log('Height changed:', newHeight);
-                    // Здесь можно вызвать метод обновления размера
-                    // emit('size-change', { width: props.width, height: newHeight });
-                }
-            });
-
-            //// Отслеживаем изменение XML данных
-            //watch(() => props.xmlData, (newXmlData, oldXmlData) => {
-            //    if (newXmlData !== oldXmlData && newXmlData) {
-            //        console.log('XML data changed');
-            //        // Здесь можно вызвать метод обновления графа
-            //        // emit('xml-data-change', newXmlData);
-            //    }
-            //});
-
-            //// Отслеживаем изменение диалекта
-            //watch(() => props.dialectData, (newDialectData, oldDialectData) => {
-            //    if (newDialectData !== oldDialectData && newDialectData) {
-            //        console.log('Dialect data changed');
-            //        // Здесь можно вызвать метод обновления диалекта
-            //        // emit('dialect-change', newDialectData);
-            //    }
-            //});
-
+        setup() {
             return {
-                graphCanvas,
-                tooltipRef
-            }
+                graphCanvas: ref<HTMLCanvasElement | null>(null),
+                surface: ref<HTMLDivElement | null>(null),
+                tooltipRef: ref<HTMLDivElement | null>(null),
+                rarityLabels: new Map([
+                    ['common', 'Обычное'],
+                    ['rare', 'Редкое'],
+                    ['epic', 'Эпическое'],
+                    ['legendary', 'Легендарное']
+                ])
+            };
         },
 
         data() {
             return {
+                ...displayPreferences(this.displayTarget ? this.preferencesKey : undefined, this.targetAwardId, this.appTheme),
+                cameraTimer: null as number | null,
                 graph: null as any,
-                graph_figures: [] as any[],
+                fullscreen: false,
+                entranceChecked: false,
+                courseComplete: false,
+                awardDuration: AwardBurst.duration,
+                viewportScale: 1,
+                resizeObserver: null as ResizeObserver | null,
+                densityQuery: null as MediaQueryList | null,
                 dialect: null as Dialect.Dialect | null,
-                hoveredFig: null as any,
-                pre_hoveredFig: null as any,
-                clickedFig: null as any,
-                pre_clickedFig: null as any,
+                neighborhoodDialect: null as NeighborhoodDialectConfig | null,
+                analysisMode: 'normal' as AnalysisMode,
+                focusId: '',
+                tooltip: null as GraphTooltip | null,
+                viewedAwards: new Set<string>(),
+                reachabilityOptions: null as ReachabilityOptions | null,
+                contextMenu: { visible: false, x: 0, y: 0, graphX: 0, graphY: 0 },
+                didPan: false,
                 xmlCanvasWidth: 800,  // Размер из XML
                 xmlCanvasHeight: 600,  // Размер из XML
                 containerRef: null as HTMLElement | null,
-                isPanning: false,
+                panPointer: null as number | null,
                 lastPanX: 0,
                 lastPanY: 0,
                 listenersAttached: false,
@@ -96,28 +179,128 @@
             };
         },
 
-        mounted() {
-            // Получаем контейнер через ref
-            this.containerRef = this.$el as HTMLElement;
-
-            if (this.dialectData) {
-                this.setDialect(this.dialectData);
-            }
-
-            this.prepareEmptyCanvas();
-
-            if (this.xmlData) {
-                this.$nextTick(() => {
-                    this.loadGraphFromXml(this.xmlData as string);
-                });
+        computed: {
+            modes(): ReadonlyArray<typeof modes[number]> {
+                return this.enableNeighbors ? modes : modes.filter(mode => mode.id !== 'neighbors');
+            },
+            analysisHint(): string {
+                if (!this.focusId) return 'Выберите достижение на графе';
+                if (this.analysisMode === 'neighbors') {
+                    return 'Зелёный контур — один шаг, голубой — два шага';
+                }
+                return 'Подсвечены достижения, до которых ведут стрелки';
             }
         },
 
+        mounted() {
+            this.containerRef = this.$el as HTMLElement;
+            this.watchPixelDensity();
+            if (this.cameraKey) window.addEventListener('pagehide', this.flushCamera);
+            if (this.dialectData) this.setDialect(this.dialectData);
+            this.prepareEmptyCanvas();
+            if (this.xmlData) this.loadGraphFromXml(this.xmlData);
+            if (this.showViewportControls && this.surface) {
+                if (typeof ResizeObserver !== 'undefined') {
+                    this.resizeObserver = markRaw(new ResizeObserver(() => this.handleCanvasSizeChange()));
+                    this.resizeObserver.observe(this.surface);
+                }
+                document.addEventListener('fullscreenchange', this.onFullscreenChange);
+                document.addEventListener('keydown', this.onFullscreenKey, true);
+            }
+        },
+
+        beforeUnmount() {
+            this.flushCamera();
+            window.removeEventListener('pagehide', this.flushCamera);
+            this.resizeObserver?.disconnect();
+            this.densityQuery?.removeEventListener?.('change', this.onPixelDensityChange);
+            document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+            document.removeEventListener('keydown', this.onFullscreenKey, true);
+            this.graph?.dispose();
+        },
+
         methods: {
+            revealFirstTree(): void {
+                if (!this.animateCourse || this.entranceChecked || this.view !== 'tree' || !this.graph?._nodes.length) return;
+                this.entranceChecked = true;
+                if (this.targetAwardId || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+                if (this.cameraKey) {
+                    const key = this.cameraKey + ':intro';
+                    try {
+                        if (sessionStorage.getItem(key)) return;
+                        sessionStorage.setItem(key, '1');
+                    } catch {
+                        // При запрете хранилища показываем один раз за время жизни компонента.
+                    }
+                }
+                this.graph.revealTree();
+            },
+
+            selectView(view: AchievementView): void {
+                if (this.view === view) return;
+                this.endPan();
+                this.tooltip = null;
+                this.hideContextMenu();
+                this.view = view;
+                storePreference(this.preferencesKey, this.appTheme ? { view } : { view, dark: this.dark });
+                if (!this.graph) return;
+                this.graph.hovered = null;
+                this.graph.suspended = view !== 'tree';
+                this.courseComplete = false;
+                this.graph.finishEntrance();
+                if (view === 'tree') this.$nextTick(() => {
+                    this.handleCanvasSizeChange();
+                    this.revealFirstTree();
+                    this.graph?.requestRedraw();
+                });
+            },
+
+            async locateAchievement(id: string): Promise<void> {
+                this.entranceChecked = true;
+                this.selectView('tree');
+                await this.$nextTick();
+                const node = this.graph?.getNode(id);
+                if (!node) return;
+                this.flushCamera();
+                this.analysisMode = 'normal';
+                this.graph.clicked = null;
+                this.focusId = id;
+                this.refreshEffects();
+                this.graph.finishEntrance();
+                this.graph.centerOnNode(node);
+                this.viewportScale = this.graph.viewportScale;
+                this.graphCanvas?.focus({ preventScroll: true });
+                if (!this.fullscreen) this.graphCanvas?.scrollIntoView?.({ block: 'center' });
+            },
+
+            toggleTheme(): void {
+                if (this.appTheme) {
+                    this.$emit('toggle-theme');
+                    return;
+                }
+                this.dark = !this.dark;
+                const { view } = displayPreferences(this.preferencesKey);
+                storePreference(this.preferencesKey, { view, dark: this.dark });
+            },
+
+            scheduleCameraSave(): void {
+                if (!this.cameraKey) return;
+                if (this.cameraTimer !== null) window.clearTimeout(this.cameraTimer);
+                this.cameraTimer = window.setTimeout(this.flushCamera, 150);
+            },
+
+            flushCamera(): void {
+                if (this.cameraTimer === null) return;
+                window.clearTimeout(this.cameraTimer);
+                this.cameraTimer = null;
+                storePreference(this.cameraKey, this.graph?.getCamera());
+            },
+
             // ==================== PUBLIC ====================
 
             async loadGraphFromXml(xmlData: string): Promise<void> {
                 try {
+                    if (!this.graphCanvas) await this.$nextTick();
                     await this.initializeGraphFromXml(xmlData);
                 } catch (error: unknown) {
                     console.error('Ошибка загрузки графа:', error);
@@ -126,12 +309,120 @@
             },
 
             setDialect(dialectData: string): void {
-                try {
-                    this.dialect = Dialect.Dialect.fromXML(dialectData);
-                } catch (error: unknown) {
-                    console.error('Ошибка установки диалекта:', error);
-                    throw error;
+                const dialect = Dialect.Dialect.fromXML(dialectData);
+                const config = parseNeighborhoodDialect(dialectData);
+                for (const warning of config.warnings) console.warn(warning);
+                this.dialect = markRaw(dialect);
+                this.neighborhoodDialect = markRaw(config);
+                this.refreshEffects();
+            },
+
+            setAnalysisMode(mode: AnalysisMode): void {
+                if (mode === 'neighbors' && !this.enableNeighbors) return;
+                this.graph?.finishEntrance();
+                if (this.graph) this.graph.clicked = null;
+                this.clearFocus(mode);
+            },
+
+            clearFocus(mode?: AnalysisMode): void {
+                if (this.analysisMode === 'normal' && this.focusId) this.fitGraphToCanvas();
+                if (mode) this.analysisMode = mode;
+                this.hideContextMenu();
+                this.focusId = '';
+                this.refreshEffects();
+            },
+
+            refreshEffects(): void {
+                if (!this.graph) return;
+                const focus = this.graph.getNode(this.focusId);
+                if (!focus) this.focusId = '';
+                this.refreshNeighborhoodEffects();
+                if (focus && this.analysisMode === 'reachable') {
+                    const animate = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                    this.applyReachability({
+                        fromNodeIds: [focus._id], respectDirection: true,
+                        startColor: '#8055cc', reachableColor: '#239458',
+                        reachableAnimation: animate ? 'pulse' : undefined
+                    }, animate);
+                } else if (this.reachabilityOptions) {
+                    this.applyReachability(this.reachabilityOptions);
+                } else {
+                    this.graph.clearReachabilityEffects();
                 }
+                this.graph.requestRedraw();
+            },
+
+            refreshNeighborhoodEffects(): void {
+                if (!this.graph) return;
+                const automaton = new NeighborhoodAutomaton(this.graph);
+                const focus = this.graph.getNode(this.focusId);
+                const effects = focus && this.analysisMode === 'neighbors'
+                    ? automaton.highlight(focus)
+                    : automaton.compute(this.neighborhoodDialect);
+                if (focus?._pendingAwardId && this.analysisMode === 'normal') {
+                    effects.set(focus._id, { color: '#155bc4', depth: 0 });
+                }
+                this.graph.setNeighborhoodEffects(effects);
+            },
+
+            clearNeighborhoodEffects(): void {
+                this.graph?.clearNeighborhoodEffects();
+            },
+
+            checkReachability(
+                fromNodeIds: string[] | string,
+                respectDirection = true,
+                visualOptions: Omit<ReachabilityOptions, 'fromNodeIds' | 'respectDirection'> = {}
+            ): { reachableIds: string[]; unreachableIds: string[] } {
+                const ids = Array.isArray(fromNodeIds) ? fromNodeIds : fromNodeIds.split(',');
+                this.reachabilityOptions = {
+                    ...visualOptions,
+                    fromNodeIds: ids.map(id => id.trim()).filter(Boolean),
+                    respectDirection
+                };
+                return this.applyReachability(this.reachabilityOptions);
+            },
+
+            applyReachability(options: ReachabilityOptions, wave = false): { reachableIds: string[]; unreachableIds: string[] } {
+                if (!this.graph) return { reachableIds: [], unreachableIds: [] };
+                const analyzer = new ReachabilityAnalyzer(this.graph);
+                const result = analyzer.compute(options, this.neighborhoodDialect);
+                this.graph.setReachabilityEffects(result.effects, wave);
+                return { reachableIds: result.reachableIds, unreachableIds: result.unreachableIds };
+            },
+
+            clearReachabilityEffect(): void {
+                this.reachabilityOptions = null;
+                this.graph?.clearReachabilityEffects();
+            },
+
+            applyReachabilityFromXml(xmlDoc: Document): void {
+                const reachability = xmlDoc.getElementsByTagName("reachability")[0];
+
+                if (!reachability) {
+                    this.clearReachabilityEffect();
+                    return;
+                }
+
+                const from = reachability.getAttribute("from")
+                    || reachability.getAttribute("fromNodeIds")
+                    || reachability.getAttribute("start")
+                    || "";
+                const respectDirection = reachability.getAttribute("respectDirection") !== "false";
+                const display = reachability.getAttribute("display") || reachability.getAttribute("unreachableDisplay");
+                const defaultDisplay = display === "red-gray" || display === "redgray"
+                    ? "red-gray"
+                    : display === "hidden" || display === "hide"
+                        ? "hidden"
+                        : "gray";
+
+                this.checkReachability(from, respectDirection, {
+                    reachableColor: reachability.getAttribute("reachableColor") || undefined,
+                    startColor: reachability.getAttribute("startColor") || undefined,
+                    reachableAnimation: reachability.getAttribute("reachableAnimation") || undefined,
+                    defaultDisplay,
+                    defaultColor: reachability.getAttribute("unreachableColor") || undefined
+                });
             },
 
             getNodes(): Graph.DataShapes[] {
@@ -143,94 +434,209 @@
             },
 
             getObjectAt(x: number, y: number): Graph.DataShapes | null {
-                if (!this.graph_figures.length) return null;
-
-                const point = this.graph
-                    ? this.graph.screenToGraph(x, y)
-                    : { x, y };
-
-                const figures = [...this.graph_figures].reverse();
-                const hitCandidates = this.graph
-                    ? [
-                        ...figures.filter(fig => fig?._type !== 'line'),
-                        ...figures.filter(fig => fig?._type === 'line')
-                    ]
-                    : figures;
-
-                for (const fig of hitCandidates) {
-                    if (fig && fig.is_inside(point.x, point.y)) {
-                        return fig;
-                    }
-                }
-                return null;
+                if (!this.graph) return null;
+                const point = this.graph.screenToGraph(x, y);
+                return this.graph.getItemAt(point.x, point.y);
             },
 
             addNode(nodeData: any): void {
                 if (!this.graph) return;
-
                 const node = this.createNodeFromData(nodeData);
-                if (node) {
-                    this.graph_figures.push(node);
-                    this.graph.addNode(node);
-                    this.graph.requestRedraw();
+                if (!node) return;
+                Graph.configureNodeStatus(node, nodeData.status, nodeData.animation, nodeData.reaction);
+                node._dialectType = nodeData.dialectType || nodeData.type;
+                this.graph.addNode(node);
+                this.refreshEffects();
+            },
+
+            createCircleAt(x: number, y: number): void {
+                this.addNode({
+                    id: `circle_${Date.now()}`,
+                    type: 'circle',
+                    x,
+                    y,
+                    radius: 30,
+                    color: '#4f8cff',
+                    label_info: {
+                        text: 'Круг',
+                        color: 'black',
+                        font: '16px Arial',
+                        padding: 10
+                    },
+                    rotation: 0,
+                    isEdgeDash: false
+                });
+            },
+
+            createCircleFromContextMenu(): void {
+                const { graphX, graphY } = this.contextMenu;
+                this.createCircleAt(graphX, graphY);
+                this.hideContextMenu();
+            },
+
+            hideContextMenu(): void {
+                this.contextMenu.visible = false;
+            },
+
+            updateClickedLabelState(item: Graph.Node): void {
+                const label = item._label_info;
+                if (!label?.text || label.icon) return;
+                const font = label.font || '16px Arial';
+                if (/\bbold\b/i.test(font)) {
+                    if (this.vertexClickMode === 'sticky') return;
+                    label.font = font.replace(/\bbold\b\s*/ig, '').trim();
+                } else {
+                    label.font = 'bold ' + font;
                 }
+                item._label = new Graph.Label(label);
+                this.graph.requestRedraw();
             },
 
             addEdge(edgeData: any): void {
                 if (!this.graph) return;
-
-                const edge = new Graph.Line(edgeData);
-                this.graph_figures.push(edge);
-                this.graph.addEdge(edge);
-                this.graph.requestRedraw();
+                const source = this.graph.getNode(edgeData.sourceNodeId || edgeData.source || edgeData.sourceId || edgeData.from);
+                const target = this.graph.getNode(edgeData.targetNodeId || edgeData.target || edgeData.targetId || edgeData.to);
+                this.graph.addEdge(new Graph.Line(edgeData, edgeData.endArrow, edgeData.startArrow, target, source));
+                this.refreshEffects();
             },
 
             deleteNode(nodeId: string): boolean {
-                if (!this.graph) return false;
-
-                const initialLength = this.graph._nodes.length;
-                this.graph._nodes = this.graph._nodes.filter((n: Graph.DataShapes) => n?._id !== nodeId);
-                this.graph_figures = this.graph_figures.filter((f: Graph.DataShapes) => f?._id !== nodeId);
-
-                this.graph._edges = this.graph._edges.filter((edge: Graph.DataShapes) => {
-                    const lineEdge = edge as Graph.Line;
-                    return lineEdge._source?._id !== nodeId && lineEdge._target?._id !== nodeId;
-                });
-
-                this.graph.requestRedraw();
-                return this.graph._nodes.length < initialLength;
+                if (!this.graph?.removeNode(nodeId)) return false;
+                this.refreshEffects();
+                return true;
             },
 
             deleteEdge(edgeId: string): boolean {
-                if (!this.graph) return false;
-
-                const initialLength = this.graph._edges.length;
-                this.graph._edges = this.graph._edges.filter((e: Graph.DataShapes) => e?._id !== edgeId);
-                this.graph_figures = this.graph_figures.filter((f: Graph.DataShapes) => f?._id !== edgeId);
-                this.graph.requestRedraw();
-
-                return this.graph._edges.length < initialLength;
+                if (!this.graph?.removeEdge(edgeId)) return false;
+                this.refreshEffects();
+                return true;
             },
 
             clearGraph(): void {
-                if (this.graph) {
-                    this.graph._nodes = [];
-                    this.graph._edges = [];
-                    this.graph_figures = [];
-                    this.resetInteractiveState();
-                    this.graph.requestRedraw();
-                }
+                this.resetInteractiveState();
+                this.reachabilityOptions = null;
+                this.graph?.clear();
             },
 
             resetViewport(): void {
                 this.graph?.resetViewport();
+                this.viewportScale = 1;
             },
 
             fitGraphToCanvas(): void {
                 const canvas = this.graphCanvas;
                 if (!canvas || !this.graph) return;
 
-                this.graph.fitViewportToNodes(canvas.width, canvas.height);
+                this.tooltip = null;
+                this.graph.finishEntrance();
+                this.graph.fitViewportToNodes();
+                this.viewportScale = this.graph.viewportScale;
+                this.scheduleCameraSave();
+            },
+
+            zoomFromCenter(factor: number): void {
+                const canvas = this.graphCanvas;
+                if (!canvas) return;
+                const { width, height } = canvasViewport(canvas);
+                this.zoomAt(width / 2, height / 2, factor);
+            },
+
+            zoomAt(x: number, y: number, factor: number): void {
+                if (!this.graph) return;
+                this.tooltip = null;
+                this.graph.hovered = null;
+                this.graph.finishEntrance();
+                this.graph.zoomAt(x, y, factor);
+                this.viewportScale = this.graph.viewportScale;
+                this.scheduleCameraSave();
+            },
+
+            onViewportKey(event: KeyboardEvent): void {
+                if (!this.graph || this.view !== 'tree' || event.altKey || event.isComposing || event.defaultPrevented) return;
+                const key = event.key;
+                if (!['+', '=', '-', '0'].includes(key)) return;
+                event.preventDefault();
+                if (key === '0') this.fitGraphToCanvas();
+                else this.zoomFromCenter(key === '-' ? 0.8 : 1.25);
+            },
+
+            panGraph(dx: number, dy: number): boolean {
+                this.tooltip = null;
+                this.hideContextMenu();
+                this.graph.hovered = null;
+                this.graph.finishEntrance();
+                const moved = this.graph.panBy(dx, dy);
+                if (moved) this.scheduleCameraSave();
+                return moved;
+            },
+
+            scrollGraph(event: WheelEvent): void {
+                if (!this.graph || !event.deltaY) return;
+                const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvasViewport(this.graphCanvas!).height
+                    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+                const moved = this.panGraph(0, -event.deltaY * unit);
+                if (moved || this.fullscreen) event.preventDefault();
+            },
+
+            startPan(event: PointerEvent): void {
+                if (!this.graph || event.button !== 0 || this.panPointer !== null || event.pointerType === 'touch') return;
+                this.didPan = false;
+                this.panPointer = event.pointerId;
+                this.lastPanX = event.clientX;
+                this.lastPanY = event.clientY;
+                this.graphCanvas?.setPointerCapture?.(event.pointerId);
+            },
+
+            movePan(event: PointerEvent): void {
+                if (this.panPointer !== event.pointerId) return;
+                const dx = event.clientX - this.lastPanX;
+                const dy = event.clientY - this.lastPanY;
+                if (!this.didPan && Math.hypot(dx, dy) < 4) return;
+                this.didPan = true;
+                this.panGraph(dx, dy);
+                this.lastPanX = event.clientX;
+                this.lastPanY = event.clientY;
+            },
+
+            endPan(event?: PointerEvent): void {
+                if (this.panPointer === null || (event && this.panPointer !== event.pointerId)) return;
+                const pointer = this.panPointer;
+                this.panPointer = null;
+                if (this.graphCanvas?.hasPointerCapture?.(pointer)) this.graphCanvas.releasePointerCapture(pointer);
+            },
+
+            async toggleFullscreen(): Promise<void> {
+                const container = this.containerRef;
+                if (!container) return;
+                this.tooltip = null;
+                if (this.fullscreen) {
+                    if (document.fullscreenElement === container) {
+                        await document.exitFullscreen().catch(() => this.onFullscreenChange());
+                    } else {
+                        this.fullscreen = false;
+                    }
+                    return;
+                }
+                if (container.requestFullscreen && document.fullscreenEnabled !== false) {
+                    try {
+                        await container.requestFullscreen();
+                        return;
+                    } catch {
+                        // Встроенные браузеры могут запрещать системный полный экран.
+                    }
+                }
+                this.fullscreen = true;
+            },
+
+            onFullscreenChange(): void {
+                this.fullscreen = document.fullscreenElement === this.containerRef;
+                this.tooltip = null;
+            },
+
+            onFullscreenKey(event: KeyboardEvent): void {
+                if (event.key !== 'Escape' || !this.fullscreen) return;
+                event.stopPropagation();
+                void this.toggleFullscreen();
             },
 
             getGraphData(): { nodes: any[]; edges: any[] } {
@@ -252,120 +658,48 @@
             },
 
             async updateGraphDataXML(newXmlData: string): Promise<void> {
-                try {
-                    // Получаем canvas и контекст
-                    const canvas = this.graphCanvas;
-                    if (!canvas) throw new Error('Canvas не найден');
-
-                    const ctx = canvas.getContext("2d");
-                    if (!ctx) throw new Error('Не удалось получить 2D контекст');
-
-                    // Парсим XML
-                    const xmlDoc = this.parseXML(newXmlData);
-
-                    // Определяем размеры с учетом приоритета:
-                    let newWidth = canvas.width;
-                    let newHeight = canvas.height;
-
-                    // Если пользовательские размеры не заданы, обновляем из XML
-                    if (this.width === undefined || this.height === undefined) {
-                        const canvasElement = xmlDoc.getElementsByTagName("canvas")[0];
-                        if (canvasElement) {
-                            const width = canvasElement.getAttribute("width");
-                            const height = canvasElement.getAttribute("height");
-
-                            if (width && height) {
-                                newWidth = parseInt(width, 10);
-                                newHeight = parseInt(height, 10);
-                                this.xmlCanvasWidth = newWidth;
-                                this.xmlCanvasHeight = newHeight;
-                            }
-                        }
-                    }
-
-                    canvas.width = newWidth;
-                    canvas.height = newHeight;
-                    canvas.style.backgroundColor =
-                        this.getGraphBackgroundColor(xmlDoc) || '#f5f5f5';
-
-                    // Проверяем и обновляем диалект если необходимо
-                    const dialectName = xmlDoc.getElementsByTagName("graph")[0].getAttribute("dialect");
-                    if (dialectName && dialectName !== "base" && (!this.dialect || this.dialect.name !== dialectName)) {
-                        console.warn(`Диалект "${dialectName}" указан в новом XML, но не установлен в компоненте`);
-                        // Здесь можно добавить логику для загрузки диалекта, если это предусмотрено
-                    }
-
-                    // Очищаем существующий граф
-                    if (this.graph) {
-                        this.graph._nodes = [];
-                        this.graph._edges = [];
-                        this.graph_figures = [];
-                    }
-
-                    // Загружаем кастомные описания
-                    const customDescriptions = this.loadCustomDescriptions(xmlDoc);
-
-                    // Создаем узлы и ребра из новой XML
-                    this.createNodesFromXml(xmlDoc, customDescriptions);
-                    this.createEdgesFromXml(xmlDoc);
-
-                    this.fitGraphToCanvas();
-
-                } catch (error: unknown) {
-                    console.error('Ошибка обновления графа:', error);
-                    throw error;
-                }
+                if (!this.graphCanvas) await this.$nextTick();
+                await this.initializeGraphFromXml(newXmlData, true);
             },
 
-            //// Метод для обновления размеров (например, при изменении props)
-            //updateCanvasSize(): void {
-            //    const canvas = this.graphCanvas;
-            //    if (!canvas) return;
+            watchPixelDensity(): void {
+                // При переносе окна между мониторами размер самого контейнера может не измениться.
+                const query = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+                this.densityQuery = query ? markRaw(query) : null;
+                query?.addEventListener?.('change', this.onPixelDensityChange, { once: true });
+            },
 
-            //    // Определяем новые размеры с учетом приоритета
-            //    let newWidth = 800;
-            //    let newHeight = 600;
-
-            //    if (this.width !== undefined && this.height !== undefined) {
-            //        newWidth = this.width;
-            //        newHeight = this.height;
-            //    } else {
-            //        newWidth = this.xmlCanvasWidth;
-            //        newHeight = this.xmlCanvasHeight;
-            //    }
-
-            //    // Проверяем, изменились ли размеры
-            //    if (canvas.width !== newWidth || canvas.height !== newHeight) {
-            //        canvas.width = newWidth;
-            //        canvas.height = newHeight;
-
-            //        // Перерисовываем граф
-            //        if (this.graph) {
-            //            this.graph.requestRedraw();
-            //        }
-            //    }
-            //},
+            onPixelDensityChange(): void {
+                this.watchPixelDensity();
+                this.handleCanvasSizeChange();
+            },
 
             // Обработчик изменения размеров
             handleCanvasSizeChange(): void {
                 const canvas = this.graphCanvas;
-                if (!canvas || !this.graph) return;
+                if (!canvas || !this.graph || this.view !== 'tree') return;
 
-                // Определяем новые размеры с учетом приоритета
-                let newWidth = this.getCurrentCanvasWidth();
-                let newHeight = this.getCurrentCanvasHeight();
+                const { width, height } = canvasViewport(canvas);
+                const newWidth = this.getCurrentCanvasWidth();
+                const newHeight = this.getCurrentCanvasHeight();
+                if (!sizeCanvas(canvas, newWidth, newHeight)) return;
+                if (width === newWidth && height === newHeight) {
+                    this.graph.requestRedraw();
+                    return;
+                }
 
-                // Проверяем, изменились ли размеры
-                if (canvas.width !== newWidth || canvas.height !== newHeight) {
-                    canvas.width = newWidth;
-                    canvas.height = newHeight;
-
+                this.tooltip = null;
+                if (this.showViewportControls) {
+                    this.graph.resizeViewport(width, height);
+                    this.viewportScale = this.graph.viewportScale;
+                } else {
                     this.fitGraphToCanvas();
                 }
             },
 
             // Вспомогательный метод для определения текущих размеров
             getCurrentCanvasWidth(): number {
+                if (this.showViewportControls && this.surface?.clientWidth) return this.surface.clientWidth;
                 if (this.width !== undefined) {
                     return this.width;
                 }
@@ -373,6 +707,7 @@
             },
 
             getCurrentCanvasHeight(): number {
+                if (this.showViewportControls && this.surface?.clientHeight) return this.surface.clientHeight;
                 if (this.height !== undefined) {
                     return this.height;
                 }
@@ -488,7 +823,24 @@
                     const mouseX = event.clientX - rect.left;
                     const mouseY = event.clientY - rect.top;
 
+                    if (this.didPan) {
+                        this.didPan = false;
+                        return;
+                    }
                     const clickedItem = this.getObjectAt(mouseX, mouseY);
+                    if (this.analysisMode !== 'normal') {
+                        const clickedId = clickedItem instanceof Graph.Node ? clickedItem._id : '';
+                        this.focusId = clickedId === this.focusId ? '' : clickedId;
+                        this.refreshEffects();
+                        return;
+                    }
+                    const ignoreNode = clickedItem instanceof Graph.Node && this.vertexClickMode === 'none';
+                    this.graph.clicked = ignoreNode ? null : clickedItem;
+                    this.graph.requestRedraw();
+                    if (clickedItem instanceof Graph.Node) {
+                        if (this.vertexClickMode === 'none') return;
+                        this.updateClickedLabelState(clickedItem);
+                    }
                     if (clickedItem) {
                         // Передаем событие в граф для обработки с учетом модификаторов
                         this.graph.handleClick(clickedItem, event);
@@ -507,7 +859,19 @@
                     const mouseY = event.clientY - rect.top;
 
                     const clickedItem = this.getObjectAt(mouseX, mouseY);
-                    if (clickedItem) {
+                    this.hideContextMenu();
+                    if (!clickedItem && this.editable) {
+                        event.preventDefault();
+                        const container = this.containerRef!.getBoundingClientRect();
+                        const point = this.graph.screenToGraph(mouseX, mouseY);
+                        this.contextMenu = {
+                            visible: true,
+                            x: event.clientX - container.left,
+                            y: event.clientY - container.top,
+                            graphX: point.x,
+                            graphY: point.y
+                        };
+                    } else if (clickedItem) {
                         event.preventDefault();
 
                         const constraint = this.graph.getSelectionConstraint(clickedItem._type);
@@ -548,7 +912,7 @@
                 });
 
                 // Глобальные ограничения
-                this.graph._selectionManager.updateConfig({
+                this.graph.selectionManager.updateConfig({
                     globalMaxSelection: 15,
                     allowMixedSelection: true,
                     autoDeselect: true
@@ -557,7 +921,7 @@
 
             // ==================== PRIVATE ====================
 
-            async initializeGraphFromXml(xmlData: string): Promise<void> {
+            async initializeGraphFromXml(xmlData: string, reuseGraph = false): Promise<void> {
                 const canvas = this.graphCanvas;
                 if (!canvas) throw new Error('Canvas не найден');
 
@@ -565,63 +929,73 @@
                 if (!ctx) throw new Error('Не удалось получить 2D контекст');
 
                 const xmlDoc = this.parseXML(xmlData);
+                if (xmlDoc.documentElement.tagName !== 'graph' || xmlDoc.querySelector('parsererror')) {
+                    throw new Error('Ожидается XML с корневым элементом graph');
+                }
+                this.flushCamera();
                 this.resetInteractiveState();
+                const size = xmlDoc.getElementsByTagName('canvas')[0];
+                this.xmlCanvasWidth = this.readIntegerAttribute(size, ['width'], 800);
+                this.xmlCanvasHeight = this.readIntegerAttribute(size, ['height'], 600);
+                this.prepareEmptyCanvas();
+                canvas.style.backgroundColor = this.getGraphBackgroundColor(xmlDoc) || '#f5f5f5';
 
-                // Определяем размеры канваса с учетом приоритета:
-                let finalWidth = 800;
-                let finalHeight = 600;
-
-                // 1. Проверяем, есть ли пользовательские размеры в props
-                if (this.width !== undefined && this.height !== undefined) {
-                    finalWidth = this.width;
-                    finalHeight = this.height;
-                }
-                // 2. Проверяем размеры в XML
-                else {
-                    const canvasElement = xmlDoc.getElementsByTagName("canvas")[0];
-                    if (canvasElement) {
-                        const width = canvasElement.getAttribute("width");
-                        const height = canvasElement.getAttribute("height");
-
-                        if (width && height) {
-                            finalWidth = parseInt(width, 10);
-                            finalHeight = parseInt(height, 10);
-                        }
+                // Standalone XML can describe status changes without server award IDs.
+                const celebrateOnEarn = new Set<string>();
+                const alreadyVisible = new Set<string>();
+                for (const node of this.graph?._nodes || []) {
+                    if (node._achievementState === 'available' && !node._unlock) alreadyVisible.add(node._id);
+                    if (this.celebrateUpdates && node._achievementState && (node._achievementState !== 'earned' ||
+                        (node._celebrating && !node._pendingAwardId))) {
+                        celebrateOnEarn.add(node._id);
                     }
                 }
-
-                // Сохраняем размеры из XML для возможного использования
-                const xmlCanvasElement = xmlDoc.getElementsByTagName("canvas")[0];
-                if (xmlCanvasElement) {
-                    const width = xmlCanvasElement.getAttribute("width");
-                    const height = xmlCanvasElement.getAttribute("height");
-
-                    if (width && height) {
-                        this.xmlCanvasWidth = parseInt(width, 10);
-                        this.xmlCanvasHeight = parseInt(height, 10);
-                    }
+                if (reuseGraph && this.graph) {
+                    this.graph.clear();
+                } else {
+                    this.graph?.dispose();
+                    this.graph = markRaw(new Graph.Graph());
+                    this.graph.bindCanvas(canvas, ctx);
+                    this.setupSelectionConstraints();
                 }
 
-                // Устанавливаем размеры канваса
-                canvas.width = finalWidth;
-                canvas.height = finalHeight;
-                canvas.style.backgroundColor =
-                    this.getGraphBackgroundColor(xmlDoc) || '#f5f5f5';
-
-                this.graph = markRaw(new Graph.Graph());
-                this.graph_figures = [];
-                this.graph.bindCanvas(canvas, ctx);
-
+                this.graph.darkTheme = this.dark;
+                this.graph.suspended = this.view !== 'tree';
                 this.initializeDialect(xmlDoc);
 
                 const customDescriptions = this.loadCustomDescriptions(xmlDoc);
 
                 this.createNodesFromXml(xmlDoc, customDescriptions);
                 this.createEdgesFromXml(xmlDoc);
-
-                this.fitGraphToCanvas();
+                if (celebrateOnEarn.size) {
+                    for (const node of this.graph._nodes) {
+                        if (node._achievementState === 'earned' && celebrateOnEarn.has(node._id)) {
+                            node._celebrating = true;
+                        }
+                    }
+                }
+                this.refreshNeighborhoodEffects();
+                this.applyReachabilityFromXml(xmlDoc);
+                if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                    this.graph.prepareUnlocks(alreadyVisible);
+                }
+                this.graph.onUnlocked = (node: Graph.Node) => {
+                    if (this.graph.hovered !== node) return;
+                    this.tooltip = this.getTooltip(node);
+                    const center = this.graph.awardBurstArea(node);
+                    const rect = canvas.getBoundingClientRect();
+                    if (center) this.$nextTick(() => this.positionTooltip(rect.left + center.x, rect.top + center.y));
+                };
+                this.graph.fitViewportToNodes();
+                const target = this.graph.getNode(this.focusId);
+                if (target && this.analysisMode === 'normal') {
+                    this.graph.centerOnNode(target);
+                } else {
+                    this.graph.restoreCamera(readPreference<Graph.GraphCamera>(this.cameraKey));
+                }
+                this.viewportScale = this.graph.viewportScale;
+                this.revealFirstTree();
                 this.setupEnhancedClickHandlers();
-                this.setupSelectionConstraints();
                 this.setupEventListeners();
             },
 
@@ -629,39 +1003,50 @@
                 const canvas = this.graphCanvas;
                 if (!canvas) return;
 
-                canvas.width = this.getCurrentCanvasWidth();
-                canvas.height = this.getCurrentCanvasHeight();
+                sizeCanvas(canvas, this.getCurrentCanvasWidth(), this.getCurrentCanvasHeight());
             },
 
             resetInteractiveState(): void {
-                this.hoveredFig = null;
-                this.pre_hoveredFig = null;
-                this.clickedFig = null;
-                this.pre_clickedFig = null;
-                this.isPanning = false;
+                this.courseComplete = false;
+                this.focusId = '';
+                this.endPan();
+                this.didPan = false;
+                this.hideContextMenu();
+                this.tooltip = null;
+                if (this.graph) {
+                    this.graph.hovered = null;
+                    this.graph.clicked = null;
+                }
             },
 
             initializeDialect(xmlDoc: Document): void {
-                const dialectName = xmlDoc.getElementsByTagName("graph")[0].getAttribute("dialect");
-
-                if (dialectName && !this.dialect && dialectName !== "base") {
-                    console.warn(`Диалект "${dialectName}" указан в XML, но не установлен в компоненте`);
+                const name = xmlDoc.documentElement.getAttribute('dialect');
+                if (!name || name === 'base' || this.dialect?.name === name) return;
+                if (this.dialectData && this.parseXML(this.dialectData).documentElement.getAttribute('name') === name) {
+                    this.setDialect(this.dialectData);
+                    return;
                 }
-
-                if (this.dialect && dialectName && this.dialect.name !== dialectName && dialectName !== "base") {
-                    throw new Error(`Диалект "${dialectName}" в XML не соответствует установленному диалекту "${this.dialect.name}"`);
-                }
+                this.dialect = null;
+                this.neighborhoodDialect = null;
+                console.warn('Диалект графа не задан:', name);
             },
 
             validateNodeType(type: string, dialectName: string | null): string {
-                if (dialectName && this.dialect && dialectName !== "base") {
-                    if (this.dialect.validateNodeType(type)) {
-                        const validatedType = this.dialect.nodeTypes.get(type) || type;
-                        return validatedType;
-                    } else {
-                        throw new Error(`Тип узла "${type}" не разрешен в диалекте "${dialectName}"`);
-                    }
+                const definition = this.neighborhoodDialect?.vertexTypes.get(type);
+                const mapped = this.dialect?.nodeTypes.get(type) || definition?.baseType;
+                if (dialectName && this.dialect && dialectName !== 'base' && !mapped && !definition) {
+                    throw new Error('В диалекте не разрешён тип узла ' + type);
                 }
+                return this.normalizeNodeRenderType(mapped || type);
+            },
+
+            normalizeNodeRenderType(type: string): string {
+                const normalized = (type || '').trim().toLowerCase();
+
+                if (normalized === 'rhombus') return 'rhomb';
+                if (normalized === 'regularpolygon') return 'regular polygon';
+                if (normalized === 'star') return 'star';
+
                 return type;
             },
 
@@ -729,9 +1114,9 @@
                     case "earned":
                         return "Достижение получено";
                     case "available":
-                        return "Достижение доступно";
+                        return "Достижение доступно для получения";
                     case "locked":
-                        return "Достижение пока закрыто";
+                        return "Заблокировано";
                     default:
                         return "";
                 }
@@ -752,6 +1137,55 @@
             parseXML(xml_text: string): Document {
                 const parser = new DOMParser();
                 return parser.parseFromString(xml_text, "application/xml");
+            },
+
+            readNumberAttribute(
+                element: Element | undefined,
+                names: string[],
+                defaultValue: number
+            ): number {
+                if (!element) return defaultValue;
+
+                for (const name of names) {
+                    const value = element.getAttribute(name);
+                    if (value === null || value === "") continue;
+
+                    const parsedValue = parseFloat(value);
+                    if (Number.isFinite(parsedValue)) {
+                        return parsedValue;
+                    }
+                }
+
+                return defaultValue;
+            },
+
+            readIntegerAttribute(
+                element: Element | undefined,
+                names: string[],
+                defaultValue: number
+            ): number {
+                const value = this.readNumberAttribute(element, names, defaultValue);
+                return Number.isFinite(value) ? Math.trunc(value) : defaultValue;
+            },
+
+            readNodeStatus(node: Element): { status?: string; animation?: string; reaction?: string } {
+                const statusElement = node.getElementsByTagName("status")[0];
+                const animationElement = node.getElementsByTagName("animation")[0];
+                const reactionElement = node.getElementsByTagName("reaction")[0];
+
+                return {
+                    status: statusElement?.getAttribute("flag")
+                        || statusElement?.getAttribute("state")
+                        || node.getAttribute("status")
+                        || node.getAttribute("flag")
+                        || undefined,
+                    animation: animationElement?.getAttribute("type")
+                        || node.getAttribute("animation")
+                        || undefined,
+                    reaction: reactionElement?.getAttribute("type")
+                        || node.getAttribute("reaction")
+                        || undefined
+                };
             },
 
             loadCustomDescriptions(xmlDoc: Document): Map<string, any> {
@@ -806,20 +1240,23 @@
                     const background = node.getElementsByTagName("background")[0];
                     const edgeStyle = node.getElementsByTagName("edgeStyle")[0];
                     const labelSettings = node.getElementsByTagName("labelSettings")[0];
-                    const status = this.getStatusState(node);
+                    const flags = this.readNodeStatus(node);
+                    const defaultFlag = this.neighborhoodDialect?.vertexTypes.get(type)?.defaultState;
+                    const status = this.getStatusState(node)
+                        ?? ((flags.status ?? defaultFlag)?.trim().toLowerCase() === 'locked' ? 'locked' : undefined);
                     const isLocked = status === "locked";
+                    const dialectType = type;
+                    const flag = flags.status === 'hidden' || (status === 'earned' && flags.status === 'new')
+                        ? flags.status : status || flags.status || defaultFlag;
 
                     const connectors = this.loadConnectorsForNode(xmlDoc, id);
 
                     const labelInfo = {
-                        text: isLocked ? "" : label,
-                        icon: isLocked ? 'lock' as const : undefined,
-                        color: isLocked
-                            ? '#455a64'
-                            : (labelSettings && labelSettings.getAttribute("color")) || 'black',
-                        font: isLocked
-                            ? '28px Arial'
-                            : (labelSettings && labelSettings.getAttribute("font")) || '16px Arial',
+                        text: label,
+                        icon: getAchievementIcon(node.getAttribute('icon'))?.id ?? (isLocked ? 'lock' as const : undefined),
+                        locked: isLocked,
+                        color: labelSettings?.getAttribute("color") || 'black',
+                        font: labelSettings?.getAttribute("font") || '16px Arial',
                         padding: 10,
                     };
 
@@ -839,7 +1276,7 @@
                     if (geometry) {
                         const baseParams = {
                             id, type, labelInfo, rotation, isEdgeDash, connectors,
-                            info: info || this.getStatusTooltip(status),
+                            info: status ? this.getStatusTooltip(status) : info,
                             status,
                             image_src, image_scale, image_rotation
                         };
@@ -847,7 +1284,29 @@
                         const nodeObj = this.createNodeObject(type, geometry, background, baseParams, customDescriptions);
 
                         if (nodeObj && this.graph) {
-                            this.graph_figures.push(nodeObj);
+                            nodeObj._dialectType = dialectType;
+                            nodeObj._achievementState = status;
+                            if (status === 'earned') {
+                                const statusElement = node.querySelector('status');
+                                if (this.targetAwardId && statusElement?.getAttribute('awardId') === this.targetAwardId) {
+                                    this.focusId = id;
+                                }
+                                const awardId = statusElement?.getAttribute('pendingAwardId');
+                                if (awardId && !this.viewedAwards.has(awardId)) {
+                                    nodeObj._pendingAwardId = awardId;
+                                    nodeObj._celebrating = true;
+                                }
+                            }
+                            if (status && !isLocked) {
+                                nodeObj._details = {
+                                    rarity: node.getAttribute('rarity')?.trim().toLowerCase(),
+                                    description: node.querySelector('description')?.textContent?.trim()
+                                        || node.getAttribute('description')?.trim() || info.trim(),
+                                    condition: node.querySelector('condition')?.textContent?.trim()
+                                        || node.getAttribute('condition')?.trim()
+                                };
+                            }
+                            Graph.configureNodeStatus(nodeObj, flag, flags.animation, flags.reaction);
                             this.graph.addNode(nodeObj);
                         }
                     }
@@ -855,27 +1314,57 @@
             },
 
             loadConnectorsForNode(xmlDoc: Document, nodeId: string): any[] {
-                const connectors: any[] = [];
-                const connectorElements = xmlDoc.getElementsByTagName("connector");
+                const connectors = [];
+                const seen = new Set<string>();
+                for (const element of Array.from(xmlDoc.getElementsByTagName('connector'))) {
+                    const parent = element.getAttribute('parent_id') || element.closest('node')?.getAttribute('id');
+                    const id = element.getAttribute('id') || undefined;
+                    if (parent !== nodeId || (id && seen.has(id))) continue;
+                    if (id) seen.add(id);
+                    connectors.push({
+                        id, parent_id: parent,
+                        x: this.readNumberAttribute(element, ['x'], 0),
+                        y: this.readNumberAttribute(element, ['y'], 0),
+                        type: element.getAttribute('type') || undefined,
+                        info: element.getAttribute('info') || undefined
+                    });
+                }
+                return connectors;
+            },
 
-                for (let i = 0; i < connectorElements.length; i++) {
-                    const connectorElement = connectorElements[i];
-                    const parent_id = connectorElement.getAttribute("parent_id");
-
-                    if (parent_id === nodeId) {
-                        const connector = {
-                            id: connectorElement.getAttribute("id") || undefined,
-                            x: parseFloat(connectorElement.getAttribute("x") || "0"),
-                            y: parseFloat(connectorElement.getAttribute("y") || "0"),
-                            type: connectorElement.getAttribute("type") || undefined,
-                            parent_id: parent_id,
-                            info: connectorElement.getAttribute("info") || undefined
-                        };
-                        connectors.push(connector);
-                    }
+            inferNodeTypeFromGeometry(geometry: Element): string | null {
+                if (
+                    geometry.hasAttribute("x1")
+                    && geometry.hasAttribute("y1")
+                    && geometry.hasAttribute("x2")
+                    && geometry.hasAttribute("y2")
+                    && geometry.hasAttribute("x3")
+                    && geometry.hasAttribute("y3")
+                ) {
+                    return "triangle";
                 }
 
-                return connectors;
+                if (geometry.hasAttribute("radius_x") || geometry.hasAttribute("radius_y")) {
+                    return "ellipse";
+                }
+
+                if (geometry.hasAttribute("number_of_edges")) {
+                    return "regular polygon";
+                }
+
+                if (geometry.hasAttribute("rad") || geometry.hasAttribute("amount_points")) {
+                    return "star";
+                }
+
+                if (geometry.hasAttribute("radius")) {
+                    return "circle";
+                }
+
+                if (geometry.hasAttribute("width") && geometry.hasAttribute("height")) {
+                    return "rectangle";
+                }
+
+                return null;
             },
 
             createNodeObject(
@@ -883,7 +1372,7 @@
                 geometry: Element,
                 background: Element | undefined,
                 baseParams: any,
-                customDescriptions: Map<string, any>): Graph.DataShapes | null {
+                customDescriptions: Map<string, any>): Graph.Node | null {
                 const baseColor = background?.getAttribute("color") || "black";
                 const color = this.getNodeColor(baseParams.status, baseColor);
                 const params = {
@@ -961,11 +1450,11 @@
                         });
                     }
                     case 'star': {
-                        const x_C = parseFloat(geometry.getAttribute("x_C") || "0");
-                        const y_C = parseFloat(geometry.getAttribute("y_C") || "0");
-                        const rad = parseFloat(geometry.getAttribute("rad") || "0");
-                        const amount_points = parseInt(geometry.getAttribute("amount_points") || "0", 10);
-                        const m = parseFloat(geometry.getAttribute("m") || "0");
+                        const x_C = this.readNumberAttribute(geometry, ["x_C", "x", "x_center"], 0);
+                        const y_C = this.readNumberAttribute(geometry, ["y_C", "y", "y_center"], 0);
+                        const rad = this.readNumberAttribute(geometry, ["rad", "radius"], 30);
+                        const amount_points = this.readIntegerAttribute(geometry, ["amount_points", "amountPoints", "points"], 5);
+                        const m = this.readNumberAttribute(geometry, ["m", "innerRadiusRatio"], 0.5);
 
                         return new Graph.Star({
                             ...params,
@@ -973,10 +1462,10 @@
                         });
                     }
                     case 'cloud': {
-                        const x_C = parseFloat(geometry.getAttribute("x_C") || "0");
-                        const y_C = parseFloat(geometry.getAttribute("y_C") || "0");
-                        const width = parseFloat(geometry.getAttribute("width") || "0");
-                        const height = parseFloat(geometry.getAttribute("height") || "0");
+                        const x_C = this.readNumberAttribute(geometry, ["x_C", "x", "x_center"], 0);
+                        const y_C = this.readNumberAttribute(geometry, ["y_C", "y", "y_center"], 0);
+                        const width = this.readNumberAttribute(geometry, ["width"], 120);
+                        const height = this.readNumberAttribute(geometry, ["height"], 70);
 
                         return new Graph.Cloud({
                             ...params,
@@ -986,8 +1475,8 @@
                     default: {
                         const description = customDescriptions.get(type);
                         if (description) {
-                            const xCenter = parseFloat(geometry.getAttribute("x_center") || "0");
-                            const yCenter = parseFloat(geometry.getAttribute("y_center") || "0");
+                            const xCenter = this.readNumberAttribute(geometry, ["x_center", "x", "x_C"], 0);
+                            const yCenter = this.readNumberAttribute(geometry, ["y_center", "y", "y_C"], 0);
 
                             const custom_info = {
                                 ...params,
@@ -997,6 +1486,22 @@
 
                             return new Graph.CustomShape(custom_info, description);
                         }
+
+                        const fallbackType = this.inferNodeTypeFromGeometry(geometry);
+                        if (fallbackType && fallbackType !== type) {
+                            return this.createNodeObject(
+                                fallbackType,
+                                geometry,
+                                background,
+                                {
+                                    ...baseParams,
+                                    type: fallbackType,
+                                    dialectType: baseParams.dialectType || type
+                                },
+                                customDescriptions
+                            );
+                        }
+
                         return null;
                     }
                 }
@@ -1038,8 +1543,14 @@
                         padding: 10,
                     };
 
-                    const sourceNodeId = edge.getAttribute("sourceNodeId") || edge.getAttribute("source");
-                    const targetNodeId = edge.getAttribute("targetNodeId") || edge.getAttribute("target");
+                    const sourceNodeId = edge.getAttribute("sourceNodeId")
+                        || edge.getAttribute("source")
+                        || edge.getAttribute("sourceId")
+                        || edge.getAttribute("from");
+                    const targetNodeId = edge.getAttribute("targetNodeId")
+                        || edge.getAttribute("target")
+                        || edge.getAttribute("targetId")
+                        || edge.getAttribute("to");
 
                     type = this.validateEdgeType(type, dialectName);
                     startArrow = this.validateArrowType(startArrow, dialectName);
@@ -1050,19 +1561,19 @@
                         const startY = parseFloat(geometry.getAttribute("startY") || "0");
                         const endX = parseFloat(geometry.getAttribute("endX") || "0");
                         const endY = parseFloat(geometry.getAttribute("endY") || "0");
-                        const baseColor = background?.getAttribute("color") || "black";
+                        const baseColor = background?.getAttribute('color') || edgeStyle?.getAttribute('edgeColor')
+                            || edge.getAttribute('color') || 'black';
                         const color = this.getEdgeColor(status, baseColor);
-                        const lineWidth = parseFloat(edgeStyle?.getAttribute("lineWidth") || "1");
+                        const lineWidth = this.readNumberAttribute(edgeStyle, ["lineWidth"], 1);
 
                         if (edgeStyle) {
                             isEdgeDash = edgeStyle.getAttribute("isEdgeDash") === 'true';
                             is_corners_rounded = edgeStyle.getAttribute("isRounded") === 'true';
                         }
-                        if (status === 'locked') {
-                            isEdgeDash = true;
-                        }
+                        if (status === 'locked') isEdgeDash = true;
+                        if (status === 'earned') isEdgeDash = false;
 
-                        const max_radius_of_corners = parseFloat(edgeStyle?.getAttribute("maxRadiusOfCorners") || "7");
+                        const max_radius_of_corners = this.readNumberAttribute(edgeStyle, ["maxRadiusOfCorners"], 7);
 
                         let sourceNode: Graph.Node | undefined;
                         let targetNode: Graph.Node | undefined;
@@ -1076,22 +1587,20 @@
 
                         const line = new Graph.Line({
                             id, type, startX, startY, endX, endY, color, label_info: labelInfo,
-                            rotation, lineWidth, isEdgeDash, points: internalPoints,
-                            info: info || this.getStatusTooltip(status),
-                            is_corners_rounded, max_radius_of_corners
+                            rotation, lineWidth, isEdgeDash, points: internalPoints, status,
+                            info: status === 'locked' ? this.getStatusTooltip(status) : info || this.getStatusTooltip(status),
+                            is_corners_rounded, max_radius_of_corners,
+                            direction: edge.getAttribute("direction") || undefined
                         }, endArrow, startArrow, targetNode, sourceNode);
 
                         if (this.graph) {
-                            this.graph_figures.push(line);
                             this.graph.addEdge(line);
                         }
                     }
                 }
             },
 
-            createNodeFromData(nodeData: any): Graph.DataShapes | null {
-                console.log('Creating node from ', nodeData.id);
-
+            createNodeFromData(nodeData: any): Graph.Node | null {
                 const baseParams = {
                     id: nodeData.id,
                     type: nodeData.type,
@@ -1142,7 +1651,11 @@
                     label_info: shape?._label_info,
                     rotation: shape?._rotation,
                     isEdgeDash: shape?._isEdgeDash,
-                    info: shape?._info
+                    info: shape?._info,
+                    status: shape?._status,
+                    state: shape?._achievementState,
+                    animation: shape?._statusAnimation,
+                    reaction: shape?._statusReaction
                 };
             },
 
@@ -1157,175 +1670,163 @@
                     color: edge._color,
                     label_info: edge._label_info,
                     lineWidth: edge._lineWidth,
-                    info: edge._info
+                    info: edge._info,
+                    source: edge._source?._id,
+                    target: edge._target?._id,
+                    direction: edge._direction
                 };
             },
 
             nodeToXml(node: any): string {
-                return `<node id="${node.id}" type="${node.type}" label="${node.label_info?.text || ''}" />`;
+                const icon = getAchievementIcon(node.label_info?.icon);
+                const iconAttribute = icon ? ` icon="${icon.id}"` : '';
+                return `<node id="${node.id}" type="${node.type}" label="${node.label_info?.text || ''}"${iconAttribute} />`;
             },
 
             edgeToXml(edge: any): string {
                 return `<edge id="${edge.id}" type="${edge.type}" label="${edge.label_info?.text || ''}" />`;
             },
 
+            getTooltip(item: Graph.Node | Graph.Edge | null): GraphTooltip | null {
+                if (!(item instanceof Graph.Node)) return null;
+                if (item._unlock || item._achievementState === 'locked') {
+                    return { title: item._label_info?.text, status: 'locked', message: this.getStatusTooltip('locked') };
+                }
+                if (item._achievementState) {
+                    return {
+                        burstArea: item._awardBurst ? this.graph.awardBurstArea(item) : undefined,
+                        title: item._label_info?.text,
+                        status: item._achievementState,
+                        message: this.getStatusTooltip(item._achievementState),
+                        ...item._details
+                    };
+                }
+                return item._info ? { message: item._info } : null;
+            },
+
+            positionTooltip(clientX: number, clientY: number): void {
+                const tooltip = this.tooltipRef;
+                const container = this.containerRef;
+                if (!tooltip || !container) return;
+                const bounds = container.getBoundingClientRect();
+                const area = this.tooltip?.burstArea;
+                if (area && this.graphCanvas) {
+                    const canvas = this.graphCanvas.getBoundingClientRect();
+                    clientX = canvas.left + area.x;
+                    clientY = canvas.top + area.y;
+                }
+                const place = (cursor: number, size: number, start: number, end: number) => {
+                    const gap = area ? area.radius / Math.SQRT2 + 5 : 14;
+                    const after = cursor + gap + size <= end || (area && end - cursor > cursor - start);
+                    const preferred = after ? cursor + gap : cursor - gap - size;
+                    return Math.max(start, Math.min(preferred, end - size));
+                };
+                const x = place(clientX, tooltip.offsetWidth, Math.max(0, bounds.left), Math.min(window.innerWidth, bounds.right));
+                const y = place(clientY, tooltip.offsetHeight, Math.max(0, bounds.top), Math.min(window.innerHeight, bounds.bottom));
+                tooltip.style.left = (x - bounds.left) + 'px';
+                tooltip.style.top = (y - bounds.top) + 'px';
+            },
+
             setupEventListeners(): void {
                 const canvas = this.graphCanvas;
-                if (!canvas || !this.graph) return;
-                if (this.listenersAttached) return;
+                if (!canvas || !this.graph || this.listenersAttached) return;
                 this.listenersAttached = true;
 
-                // Используем ref вместо getElementById
-                const tooltip = this.tooltipRef;
-                const container = this.containerRef; // Используем сохраненный ref контейнера
-
-                //const container = canvas.parentElement; // Получаем родительский контейнер
-
-                if (!tooltip || !container) return;
-
                 canvas.addEventListener("mousemove", (event) => {
-                    const rect = canvas!.getBoundingClientRect();
-                    const containerRect = container.getBoundingClientRect();
-                    const mouseX = event.clientX - rect.left;
-                    const mouseY = event.clientY - rect.top;
-
-                    if (this.isPanning && this.graph) {
-                        tooltip.style.display = 'none';
-                        this.graph.panBy(
-                            event.clientX - this.lastPanX,
-                            event.clientY - this.lastPanY);
-                        this.lastPanX = event.clientX;
-                        this.lastPanY = event.clientY;
-                        return;
-                    }
-
-                    this.pre_hoveredFig = this.hoveredFig;
-                    this.hoveredFig = this.getObjectAt(mouseX, mouseY);
-
-                    if (this.hoveredFig?._info && this.hoveredFig._info !== "") {
-                        // Позиционируем tooltip относительно контейнера
-                        const tooltipX = event.clientX - containerRect.left + 10;
-                        const tooltipY = event.clientY - containerRect.top + 10;
-
-                        tooltip.textContent = this.hoveredFig._info;
-                        tooltip.style.left = `${tooltipX}px`;
-                        tooltip.style.top = `${tooltipY}px`;
-                        tooltip.style.display = 'block';
-                    } else {
-                        tooltip.style.display = 'none';
-                    }
-
-                    if (this.hoveredFig !== this.pre_hoveredFig) {
-                        this.redrawInteractiveState();
-                    }
-                });
-
-                canvas.addEventListener("mousedown", (event) => {
+                    if (this.panPointer !== null) return;
                     const rect = canvas!.getBoundingClientRect();
                     const mouseX = event.clientX - rect.left;
                     const mouseY = event.clientY - rect.top;
 
-                    this.pre_clickedFig = this.clickedFig;
-                    this.clickedFig = this.getObjectAt(mouseX, mouseY);
-
-                    if (!this.clickedFig && event.button === 0) {
-                        this.isPanning = true;
-                        this.lastPanX = event.clientX;
-                        this.lastPanY = event.clientY;
-                        canvas.style.cursor = "grabbing";
-                        tooltip.style.display = 'none';
-                        return;
+                    const previousHover = this.graph.hovered;
+                    this.graph.hovered = this.getObjectAt(mouseX, mouseY);
+                    const hovered = this.graph.hovered;
+                    if (hovered instanceof Graph.Node && hovered._achievementState === 'earned' &&
+                        (hovered._celebrating || hovered._status === 'new')) {
+                        hovered._celebrating = false;
+                        hovered._status = 'achived';
+                        if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                            this.graph.finishEntrance();
+                            hovered._awardBurst = new AwardBurst(hovered._details?.rarity);
+                            this.graph.celebrateBranch(hovered);
+                            if (this.animateCourse && this.graph.hasCompletedCourse()) this.courseComplete = true;
+                        }
+                        this.graph.startUnlocks(hovered);
+                        if (hovered._pendingAwardId) {
+                            this.viewedAwards.add(hovered._pendingAwardId);
+                            this.$emit('award-viewed', hovered._pendingAwardId);
+                            hovered._pendingAwardId = undefined;
+                            if (this.analysisMode === 'normal' && this.focusId === hovered._id) {
+                                this.refreshNeighborhoodEffects();
+                            }
+                        }
+                        this.graph.requestRedraw();
                     }
 
-                    if (this.pre_clickedFig !== this.clickedFig) {
-                        this.redrawInteractiveState();
+                    if (this.graph.hovered !== previousHover || !this.tooltip) {
+                        this.tooltip = this.getTooltip(this.graph.hovered);
                     }
-                });
-
-                canvas.addEventListener("mouseup", () => {
-                    this.isPanning = false;
-                    canvas.style.cursor = "default";
+                    if (this.tooltip) {
+                        this.$nextTick(() => this.positionTooltip(event.clientX, event.clientY));
+                    }
+                    if (this.graph.hovered !== previousHover) {
+                        this.graph.requestRedraw();
+                    }
                 });
 
                 canvas.addEventListener("mouseleave", () => {
-                    this.isPanning = false;
-                    this.hoveredFig = null;
-                    canvas.style.cursor = "default";
-                    tooltip.style.display = "none";
+                    this.graph.hovered = null;
+                    this.graph.requestRedraw();
+                    this.tooltip = null;
                 });
-
-                canvas.addEventListener("wheel", (event) => {
-                    event.preventDefault();
-                    const rect = canvas.getBoundingClientRect();
-                    const mouseX = event.clientX - rect.left;
-                    const mouseY = event.clientY - rect.top;
-                    const factor = event.deltaY < 0 ? 1.1 : 0.9;
-
-                    this.graph?.zoomAt(mouseX, mouseY, factor);
-                }, { passive: false });
-            },
-
-            redrawInteractiveState(): void {
-                const canvas = this.graphCanvas;
-                const ctx = canvas?.getContext("2d");
-                if (!canvas || !ctx || !this.graph) return;
-
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                ctx.save();
-                this.graph.applyViewport(ctx);
-
-                const drawShape = (shape: Graph.DataShapes): void => {
-                    if (!shape) return;
-
-                    if (this.clickedFig === shape) {
-                        shape.draw_clicked(ctx);
-                    } else if (this.hoveredFig === shape) {
-                        shape.draw_hovered(ctx);
-                    } else {
-                        shape.draw_canvas(ctx);
-                    }
-                };
-
-                this.graph_figures
-                    .filter(shape => shape?._type === 'line')
-                    .forEach(drawShape);
-                this.graph_figures
-                    .filter(shape => shape?._type !== 'line')
-                    .forEach(drawShape);
-
-                ctx.restore();
             }
         },
         watch: {
-            // Отслеживаем изменение ширины
-            width(newWidth, oldWidth) {
-                if (newWidth !== oldWidth && newWidth !== undefined) {
-                    this.handleCanvasSizeChange();
-                }
+            appTheme(theme: string) {
+                this.dark = theme === 'dark';
             },
-
-            // Отслеживаем изменение высоты
-            height(newHeight, oldHeight) {
-                if (newHeight !== oldHeight && newHeight !== undefined) {
-                    this.handleCanvasSizeChange();
-                }
+            dark(enabled: boolean) {
+                if (!this.graph) return;
+                this.graph.darkTheme = enabled;
+                this.graph.requestRedraw();
             },
-
-            // Автоматически перерисовываемся при получении новых данных
-            xmlData: {
-                handler(newXml) {
-                    if (newXml) {
-                        this.loadGraphFromXml(newXml);
-                    }
-                },
-                immediate: false
+            fullscreen() {
+                if (this.view === 'tree') this.$nextTick(() => this.graphCanvas?.focus({ preventScroll: true }));
+            },
+            enableNeighbors(enabled: boolean) {
+                if (!enabled && this.analysisMode === 'neighbors') this.setAnalysisMode('normal');
+            },
+            width() {
+                this.handleCanvasSizeChange();
+            },
+            height() {
+                this.handleCanvasSizeChange();
+            },
+            xmlData(newXml) {
+                if (newXml) this.loadGraphFromXml(newXml);
+                else this.clearGraph();
+            },
+            dialectData(newDialect) {
+                if (newDialect) {
+                    this.setDialect(newDialect);
+                } else {
+                    this.dialect = null;
+                    this.neighborhoodDialect = null;
+                    this.refreshEffects();
+                }
             }
         },
 
         expose: [
             'loadGraphFromXml',
             'setDialect',
+            'setAnalysisMode',
+            'refreshNeighborhoodEffects',
+            'clearNeighborhoodEffects',
+            'checkReachability',
+            'clearReachabilityEffect',
+            'createCircleAt',
+            'fitGraphToCanvas',
             'getNodes',
             'getEdges',
             'getObjectAt',
@@ -1365,8 +1866,38 @@
 </script>
 
 <style scoped>
+    .graph-dark {
+        --panel: #1c2a3e;
+        --border: #41536b;
+        --text: #e6eefb;
+        --muted: #becde0;
+        --hover: #243650;
+        --active: #25446e;
+        --accent: #a7d2ff;
+        color: var(--text);
+    }
+
+    .graph-container.graph-dark { background: #101927; }
+    .graph-dark .graph { background-color: #101927 !important; }
+    .graph-dark .graph-tooltip { background: #243650; border: 1px solid var(--border); }
+    .collection-viewport { width: 100%; }
+    .graph-dark .collection-viewport { padding: 0 16px; }
+    .graph-fullscreen .collection-viewport { flex: 1; min-height: 0; overflow-y: auto; }
+    .graph-fullscreen > .display-controls { align-self: flex-end; margin-bottom: 10px; }
     .graph {
+        box-sizing: content-box;
         background: #f5f5f5;
+        cursor: default;
+        user-select: none;
+    }
+
+    .graph.is-panning {
+        cursor: grabbing;
+    }
+
+    .graph:focus-visible {
+        outline: 2px solid #5b92d2;
+        outline-offset: -2px;
     }
 
     .graph-container {
@@ -1374,23 +1905,138 @@
         display: flex;
         justify-content: center;
         align-items: center;
-        padding: 20px;
+        flex-direction: column;
+        padding: 12px 0;
     }
 
-    .tooltip {
+    .tree-viewport { position: relative; }
+
+    .graph-surface {
+        width: 100%;
+        min-height: min(320px, 50vh);
+        overflow: hidden;
+    }
+
+    .graph-surface canvas {
         position: absolute;
-        background-color: rgba(0,0,0,0.85);
-        color: white;
-        padding: 8px 12px;
-        border-radius: 4px;
-        font-family: Arial, sans-serif;
+        inset: 0;
+    }
+
+    :global(body:has(.graph-fullscreen)) {
+        overflow: hidden;
+    }
+
+    .graph-fullscreen {
+        position: fixed;
+        inset: 0;
+        z-index: 1100;
+        box-sizing: border-box;
+        background: white;
+        padding: 12px;
+    }
+
+    .graph-fullscreen .graph-surface {
+        flex: 1;
+        min-height: 0;
+    }
+
+    .graph-tools {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        align-self: stretch;
+    }
+
+    .graph-container > .graph-tools {
+        margin-bottom: 12px;
+    }
+
+    .graph-modes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .graph-modes button, .graph-context-menu button {
+        cursor: pointer;
+        font: inherit;
         font-size: 14px;
-        line-height: 1.4;
+        background: var(--panel, white);
+        color: var(--text, #32425a);
+        border: 1px solid var(--border, #c8d1df);
+        border-radius: 5px;
+        padding: 5px 10px;
+    }
+
+    .graph-modes button[aria-pressed="true"] {
+        background: var(--active, #e7f1ff);
+        color: var(--accent, #094fae);
+        border-color: #6094d9;
+    }
+
+    .graph-hint {
+        font-size: 14px;
+        color: var(--muted, #526173);
+    }
+
+    .graph-context-menu {
+        position: absolute;
+        z-index: 2;
+        box-shadow: 0 3px 12px #20304026;
+    }
+
+    .graph-tooltip {
+        position: absolute;
+        z-index: 10;
         pointer-events: none;
-        z-index: 1000;
-        max-width: 300px;
-        box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-        display: none;
-        transition: opacity 0.2s ease;
+        box-sizing: border-box;
+        width: max-content;
+        max-width: min(320px, 100%, calc(100vw - 20px));
+        overflow-wrap: anywhere;
+        white-space: pre-line;
+        padding: 9px 13px;
+        border-radius: 8px;
+        background: #192638;
+        color: #f8fafc;
+        font: 14px/1.45 Arial, sans-serif;
+        box-shadow: 0 4px 14px #10213633;
+    }
+
+    .graph-tooltip strong {
+        display: block;
+        margin-bottom: 2px;
+    }
+
+    .graph-tooltip-heading {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin-bottom: 4px;
+    }
+
+    .graph-tooltip-heading strong { font-size: 15px; margin: 0; min-width: 0; }
+    :deep(.graph-rarity) {
+        border-radius: 6px;
+        padding: 2px 7px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    :deep(.graph-rarity[data-rarity="common"]) { color: #475569; background: #e5ebf2; }
+    :deep(.graph-rarity[data-rarity="rare"]) { color: #1259aa; background: #dcedff; }
+    :deep(.graph-rarity[data-rarity="epic"]) { color: #7232a8; background: #f0e2ff; }
+    :deep(.graph-rarity[data-rarity="legendary"]) { color: #914e05; background: #ffedc1; }
+
+    .graph-tooltip .locked { color: #cfd8dc; }
+    .graph-tooltip .earned { color: #91e6b2; }
+    .graph-tooltip .available { color: #ffda7a; }
+    .graph-description { margin-top: 6px; }
+
+    .graph-condition {
+        margin-top: 8px;
+        padding-top: 7px;
+        border-top: 1px solid #ffffff38;
     }
 </style>

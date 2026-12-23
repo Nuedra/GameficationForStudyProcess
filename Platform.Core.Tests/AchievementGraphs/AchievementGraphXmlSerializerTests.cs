@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Platform.Core.AchievementGraphs;
+using Platform.DataAccess.Postgress;
 
 namespace Platform.Core.Tests.AchievementGraphs;
 
@@ -11,6 +12,75 @@ public sealed class AchievementGraphXmlSerializerTests
         Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     private readonly AchievementGraphXmlSerializer _serializer = new();
+
+    [Fact]
+    public void Serialize_OnlyIncludesDetailsForUnlockedNodes()
+    {
+        var xml = _serializer.Serialize(
+            """
+            <graph>
+              <node id="open" achievementId="11111111-1111-1111-1111-111111111111" label="Шаблон" icon="lab-good" />
+              <node id="closed" achievementId="22222222-2222-2222-2222-222222222222" label="Секрет" info="Секрет" rarity="Секрет" icon="lab-perfect">
+                <description>Секрет</description><condition>Секрет</condition>
+              </node>
+              <node id="unknown" achievementId="33333333-3333-3333-3333-333333333333" info="Секрет" label="Секрет" icon="lab-start"><rarity>Секрет</rarity></node>
+            </graph>
+            """,
+            [
+                new AchievementGraphNodeState(EarnedAchievementId, AchievementGraphStatus.Earned,
+                    "Курс & проект", "Код <теста>", "Сдача в срок", Rarity: AchievementRarity.Epic),
+                new AchievementGraphNodeState(AvailableAchievementId, AchievementGraphStatus.Locked,
+                    "Защита проекта", "Секрет", "Секрет", Rarity: AchievementRarity.Legendary)
+            ]);
+
+        var node = XDocument.Parse(xml).Root!.Elements("node").First();
+        Assert.Equal("Курс & проект", node.Attribute("label")?.Value);
+        Assert.Equal("Код <теста>", node.Element("description")?.Value);
+        Assert.Equal("Сдача в срок", node.Element("condition")?.Value);
+        Assert.Equal("epic", node.Attribute("rarity")?.Value);
+        Assert.Equal("lab-good", node.Attribute("icon")?.Value);
+        var locked = node.ElementsAfterSelf("node").First();
+        Assert.Equal("Защита проекта", locked.Attribute("label")?.Value);
+        Assert.Equal("lab-perfect", locked.Attribute("icon")?.Value);
+        Assert.Null(locked.Element("status")?.Attribute("flag"));
+        var outsideCourse = locked.ElementsAfterSelf("node").Single();
+        Assert.Equal("hidden", outsideCourse.Element("status")?.Attribute("flag")?.Value);
+        Assert.DoesNotContain("lab-start", xml);
+        Assert.DoesNotContain("legendary", xml);
+        Assert.DoesNotContain("Секрет", xml);
+    }
+
+    [Fact]
+    public void Serialize_AwardOutsideTemplate_AddsVisibleNodeAndDependency()
+    {
+        var awardId = Guid.NewGuid();
+        var xml = _serializer.Serialize(
+            """
+            <graph>
+              <canvas width="200" height="200"/>
+              <node id="start" achievementId="11111111-1111-1111-1111-111111111111">
+                <geometry x="100.5" y="100"/>
+              </node>
+            </graph>
+            """,
+            [
+                new(EarnedAchievementId, AchievementGraphStatus.Earned),
+                new(AvailableAchievementId, AchievementGraphStatus.Earned, "Бонус",
+                    AwardId: awardId, IsFirstAnimationShown: false, PrerequisiteIds: [EarnedAchievementId])
+            ]);
+
+        var root = XDocument.Parse(xml).Root!;
+        var bonus = root.Elements("node").Single(n => (string?)n.Attribute("label") == "Бонус");
+        Assert.Equal(AvailableAchievementId, (Guid?)bonus.Attribute("AchivementId"));
+        Assert.Equal(awardId, (Guid?)bonus.Element("status")?.Attribute("pendingAwardId"));
+        Assert.Null(bonus.Element("status")?.Attribute("flag"));
+        var y = (double)bonus.Element("geometry")!.Attribute("y")!;
+        Assert.True(y > 200 && y < (double)root.Element("canvas")!.Attribute("height")!);
+        var edge = Assert.Single(root.Elements("edge"));
+        Assert.Equal("start", (string?)edge.Attribute("source"));
+        Assert.Equal(bonus.Attribute("id")!.Value, (string?)edge.Attribute("target"));
+        Assert.Equal("earned", (string?)edge.Element("status")?.Attribute("state"));
+    }
 
     [Fact]
     public void Serialize_UpdatesNodeStatusesByAchievementId()

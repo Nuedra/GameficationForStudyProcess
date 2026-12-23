@@ -217,7 +217,8 @@ public sealed class StaffCourseExportsApiTests(StudentApiFactory factory)
             new[]
             {
                 StudentApiFactory.EarnedAchievementId,
-                StudentApiFactory.LockedAchievementId
+                StudentApiFactory.LockedAchievementId,
+                StudentApiFactory.BonusAchievementId
             }.OrderBy(id => id),
             graphAchievementIds);
         Assert.DoesNotContain(graphNodes, node => node.Attribute("id")?.Value == "not-from-db");

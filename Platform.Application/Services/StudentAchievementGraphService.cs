@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 using Platform.Core.AchievementGraphs;
+using Platform.Core.Appraisals;
 using Platform.Core.Processing;
 using Platform.DataAccess.Postgress;
 using Platform.Lms;
@@ -13,6 +14,7 @@ public sealed class StudentAchievementGraphService(
     TimeProvider timeProvider,
     IAchievementGraphTemplateProvider templateProvider,
     IAchievementGraphXmlSerializer serializer,
+    StudentNotificationService notifications,
     AchievementProcessingCycle achievementProcessingCycle) : IStudentAchievementGraphService
 {
     private const string TemplateAchievementCriterionPrefix = "template_achievement_";
@@ -29,8 +31,8 @@ public sealed class StudentAchievementGraphService(
             year,
             cancellationToken);
 
-        if (accessStatus != StudentAchievementGraphAccessStatus.Success)
-            return ToGraphResult(accessStatus);
+        if (accessStatus != StudentAchievementGraphQueryStatus.Success)
+            return new StudentAchievementGraphQueryResult(accessStatus);
 
         var nodeStates = await GetNodeStatesAsync(
             studentId,
@@ -76,10 +78,12 @@ public sealed class StudentAchievementGraphService(
             year,
             cancellationToken);
 
-        if (accessStatus != StudentAchievementGraphAccessStatus.Success)
-            return ToGraphResult(accessStatus);
+        if (accessStatus != StudentAchievementGraphQueryStatus.Success)
+            return new StudentAchievementGraphQueryResult(accessStatus);
 
-        await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        var result = await achievementProcessingCycle.RunAsync(studentId, cancellationToken);
+        if (result.AssignedAchievements.Count > 0)
+            notifications.NotifyChanged(studentId);
 
         return await GetGraphXmlAsync(
             studentId,
@@ -88,7 +92,32 @@ public sealed class StudentAchievementGraphService(
             cancellationToken);
     }
 
-    private async Task<StudentAchievementGraphAccessStatus> CheckAccessAsync(
+    public async Task<StudentAchievementGraphQueryStatus> MarkAwardViewedAsync(
+        Guid studentId,
+        Guid courseId,
+        int year,
+        Guid awardId,
+        CancellationToken cancellationToken = default)
+    {
+        var access = await CheckAccessAsync(studentId, courseId, year, cancellationToken);
+        if (access != StudentAchievementGraphQueryStatus.Success)
+            return access;
+
+        var award = await dbContext.StudentAchievements.SingleOrDefaultAsync(item =>
+            item.Id == awardId && item.StudentID == studentId &&
+            item.Achievement.CourseID == courseId && item.Achievement.Year == year, cancellationToken);
+        if (award is null)
+            return StudentAchievementGraphQueryStatus.AwardNotFound;
+
+        if (!award.IsFirstAnimationShown)
+        {
+            award.IsFirstAnimationShown = true;
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        return StudentAchievementGraphQueryStatus.Success;
+    }
+
+    private async Task<StudentAchievementGraphQueryStatus> CheckAccessAsync(
         Guid studentId,
         Guid courseId,
         int year,
@@ -99,7 +128,7 @@ public sealed class StudentAchievementGraphService(
             cancellationToken) is not null;
 
         if (!studentExists)
-            return StudentAchievementGraphAccessStatus.StudentNotFound;
+            return StudentAchievementGraphQueryStatus.StudentNotFound;
 
         var courseExists = await lmsDataSource.CourseInstanceExistsAsync(
             courseId,
@@ -107,7 +136,7 @@ public sealed class StudentAchievementGraphService(
             cancellationToken);
 
         if (!courseExists)
-            return StudentAchievementGraphAccessStatus.CourseNotFound;
+            return StudentAchievementGraphQueryStatus.CourseNotFound;
 
         var hasCourseAccess = await lmsDataSource.HasActiveEnrollmentAsync(
             studentId,
@@ -117,8 +146,8 @@ public sealed class StudentAchievementGraphService(
             cancellationToken);
 
         return hasCourseAccess
-            ? StudentAchievementGraphAccessStatus.Success
-            : StudentAchievementGraphAccessStatus.AccessDenied;
+            ? StudentAchievementGraphQueryStatus.Success
+            : StudentAchievementGraphQueryStatus.AccessDenied;
     }
 
     private async Task<IReadOnlyList<AchievementGraphNodeState>> GetNodeStatesAsync(
@@ -134,21 +163,25 @@ public sealed class StudentAchievementGraphService(
                 achievement.Year == year)
             .Select(achievement => new CourseAchievementGraphNode(
                 achievement.Id,
-                achievement.Criteria == null ? null : achievement.Criteria.Expression))
+                achievement.Title,
+                achievement.Description,
+                achievement.Rarity,
+                achievement.LabID.HasValue,
+                achievement.Criteria == null ? null : achievement.Criteria.Expression,
+                achievement.Criteria != null && achievement.Criteria.IsEnabled,
+                achievement.Criteria == null ? AchievementCriteriaScope.SameMark : achievement.Criteria.Scope))
             .ToListAsync(cancellationToken);
 
         var achievementIds = achievements
             .Select(achievement => achievement.AchievementId)
             .ToHashSet();
 
-        var earnedIds = (await dbContext.StudentAchievements
-                .AsNoTracking()
-                .Where(studentAchievement =>
-                    studentAchievement.StudentID == studentId &&
-                    achievementIds.Contains(studentAchievement.AchievementID))
-                .Select(studentAchievement => studentAchievement.AchievementID)
-                .ToListAsync(cancellationToken))
-            .ToHashSet();
+        var awards = await dbContext.StudentAchievements
+            .AsNoTracking()
+            .Where(item => item.StudentID == studentId && achievementIds.Contains(item.AchievementID))
+            .Select(item => new { item.AchievementID, item.Id, item.IsFirstAnimationShown })
+            .ToDictionaryAsync(item => item.AchievementID, cancellationToken);
+        var earnedIds = awards.Keys.ToHashSet();
 
         var dependencies = await dbContext.AchievementConnections
             .AsNoTracking()
@@ -166,23 +199,75 @@ public sealed class StudentAchievementGraphService(
                 group => group.Key,
                 group => group.Select(dependency => dependency.SourceId).ToHashSet());
 
-        return achievements
-            .Select(achievement => new AchievementGraphNodeState(
-                ResolveTemplateAchievementId(achievement),
-                ResolveStatus(achievement.AchievementId, earnedIds, dependenciesByTarget)))
-            .ToList();
+        var titles = achievements.ToDictionary(item => item.AchievementId, item => item.Title);
+        return achievements.Select(achievement =>
+        {
+            var id = achievement.AchievementId;
+            var sources = dependenciesByTarget.GetValueOrDefault(id);
+            var status = ResolveStatus(id, earnedIds, dependenciesByTarget);
+            if (status == AchievementGraphStatus.Locked)
+                return new AchievementGraphNodeState(id, status, achievement.Title, PrerequisiteIds: sources);
+
+            var condition = DescribeCriterion(achievement);
+            if (dependenciesByTarget.TryGetValue(id, out var prerequisites))
+            {
+                // Достаточно одного полученного предшественника.
+                var fulfilled = prerequisites.Where(earnedIds.Contains)
+                    .Select(source => titles[source]).OrderBy(title => title).FirstOrDefault();
+                if (fulfilled != null)
+                {
+                    var prefix = prerequisites.Count == 1
+                        ? $"Предварительное достижение — «{fulfilled}»."
+                        : $"Нужно одно из предыдущих достижений. Уже получено «{fulfilled}».";
+                    condition = $"{prefix} {condition}".Trim();
+                }
+            }
+
+            var award = awards.GetValueOrDefault(id);
+            return new AchievementGraphNodeState(
+                id, status, achievement.Title, achievement.Description, condition,
+                award?.Id, award?.IsFirstAnimationShown ?? true, achievement.Rarity, sources);
+        }).ToList();
     }
 
-    private static Guid ResolveTemplateAchievementId(CourseAchievementGraphNode achievement)
+    private static string? DescribeCriterion(CourseAchievementGraphNode achievement)
     {
-        if (TryParseTemplateAchievementNumber(achievement.CriteriaExpression, out var number))
-        {
-            return Guid.Parse(
-                "00000000-0000-0000-0000-" +
-                number.ToString("D12", CultureInfo.InvariantCulture));
-        }
+        if (!achievement.CriteriaEnabled || string.IsNullOrWhiteSpace(achievement.CriteriaExpression))
+            return null;
 
-        return achievement.AchievementId;
+        var tags = AchievementTagMatcher.ParseExpression(achievement.CriteriaExpression);
+        if (tags.Count == 0) return null;
+        if (achievement.Scope == AchievementCriteriaScope.SameMark && !achievement.HasLab &&
+            TryParseTemplateAchievementNumber(achievement.CriteriaExpression, out var number))
+            return $"Нужна отметка в ведомости для достижения №{number}.";
+
+        var requirements = string.Join(", ", tags.Select(DescribeTag));
+        return achievement.Scope switch
+        {
+            AchievementCriteriaScope.AllLabs => $"Для каждой лабораторной работы требуется {requirements}.",
+            AchievementCriteriaScope.AcrossCourse => $"За весь курс требуется {requirements}.",
+            _ when achievement.HasLab => $"Для указанной лабораторной работы требуется {requirements}.",
+            _ => $"Для одной работы требуется {requirements}."
+        };
+    }
+
+    private static string DescribeTag(string tag)
+    {
+        if (TryParseTemplateAchievementNumber(tag, out var number))
+            return $"отметка в ведомости для достижения №{number}";
+
+        return tag switch
+        {
+            "passed" => "проходной балл",
+            "intime" => "сдача в срок",
+            "expired" => "сдача после срока",
+            "maxscore" => "результат от 100 %",
+            "highscore" => "результат от 90 % до 100 % (не включая 100 %)",
+            "goodscore" => "результат от 80 % до 90 % (не включая 90 %)",
+            "mediumscore" => "результат от 70 % до 80 % (не включая 80 %)",
+            "lowscore" => "результат от 60 % до 70 % (не включая 70 %)",
+            _ => $"отметка «{tag}»"
+        };
     }
 
     private static bool TryParseTemplateAchievementNumber(
@@ -225,34 +310,13 @@ public sealed class StudentAchievementGraphService(
         return AchievementGraphStatus.Locked;
     }
 
-    private static StudentAchievementGraphQueryResult ToGraphResult(
-        StudentAchievementGraphAccessStatus status)
-    {
-        return status switch
-        {
-            StudentAchievementGraphAccessStatus.StudentNotFound =>
-                new StudentAchievementGraphQueryResult(
-                    StudentAchievementGraphQueryStatus.StudentNotFound),
-            StudentAchievementGraphAccessStatus.CourseNotFound =>
-                new StudentAchievementGraphQueryResult(
-                    StudentAchievementGraphQueryStatus.CourseNotFound),
-            StudentAchievementGraphAccessStatus.AccessDenied =>
-                new StudentAchievementGraphQueryResult(
-                    StudentAchievementGraphQueryStatus.AccessDenied),
-            _ => new StudentAchievementGraphQueryResult(
-                StudentAchievementGraphQueryStatus.InvalidTemplate)
-        };
-    }
-
-    private enum StudentAchievementGraphAccessStatus
-    {
-        Success,
-        StudentNotFound,
-        CourseNotFound,
-        AccessDenied
-    }
-
     private sealed record CourseAchievementGraphNode(
         Guid AchievementId,
-        string? CriteriaExpression);
+        string Title,
+        string Description,
+        AchievementRarity Rarity,
+        bool HasLab,
+        string? CriteriaExpression,
+        bool CriteriaEnabled,
+        AchievementCriteriaScope Scope);
 }

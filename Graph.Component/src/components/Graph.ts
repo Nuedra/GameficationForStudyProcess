@@ -1,4 +1,18 @@
-﻿export interface IShape {
+﻿import {
+    AchievementFlag, AwardBurst, EffectCenter, Point, NeighborhoodRenderEffect, isNodeHiddenStatus, hasNodeStatusAnimation,
+    applyNodeStatusCanvasStyle, applyNodeNeighborhoodCanvasStyle,
+    drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawEdgePulse
+} from './GraphEffects';
+import { getAchievementIcon, type AchievementIconId } from './achievementIcons';
+import { canvasViewport } from './canvasViewport';
+import { TreeEntrance } from './TreeEntrance';
+import { completedBranch, GraphWave } from './GraphWave';
+import { AchievementIconLabel } from './achievementIconLabel';
+
+export { configureNodeStatus, normalizeAchievementFlag, isNodeHiddenStatus } from './GraphEffects';
+export type { AchievementFlag, NeighborhoodRenderEffect } from './GraphEffects';
+
+export interface IShape {
     id: string
     type: string
     dialect?: string
@@ -18,6 +32,9 @@
     image_src?: string;
     image_scale?: number; 
     image_rotation?: number;
+    status?: string;
+    animation?: string;
+    reaction?: string;
 }
 
 export interface IRectangle extends IShape {
@@ -113,6 +130,7 @@ export interface ICustomShape extends IShape {
 
 
 export interface ILine extends IShape {
+    direction?: string;
     startX: number
     startY: number
     endX: number
@@ -131,7 +149,9 @@ export interface ILine extends IShape {
 export interface ILabel {
     //id: string
     text: string
-    icon?: 'lock'
+    icon?: 'lock' | AchievementIconId
+    locked?: boolean
+    iconHeight?: number
     startX?: number
     startY?: number
     endX?: number
@@ -311,6 +331,10 @@ export class SelectionManager {
             return false;
         }
 
+        return this.remove(item);
+    }
+
+    remove(item: GraphItem): boolean {
         if (this._selectedItems.delete(item._id)) {
             const newCount = (this._typeCounts.get(item._type) || 0) - 1;
             if (newCount > 0) {
@@ -368,8 +392,15 @@ export class SelectionManager {
     }
 }
 
-// TODO _selectionManager initial constrains
+export interface GraphCamera {
+    x: number;
+    y: number;
+    zoom: number;
+}
+
 export class Graph {
+    darkTheme = false;
+    suspended = false;
     // Основные поля
     _dialect: string = "base"
     _nodes: Node[] = [];
@@ -380,10 +411,22 @@ export class Graph {
     //is_directed ???
 
     // Система перерисовки
-    private _redrawScheduled = false;
+    private frameId: number | null = null;
+    private _neighborhoodEffects = new Map<string, NeighborhoodRenderEffect>();
+    private _reachabilityEffects = new Map<string, NeighborhoodRenderEffect>();
+    private waves: GraphWave[] = [];
+    private entrance?: TreeEntrance;
+    hovered: GraphItem | null = null;
+    clicked: GraphItem | null = null;
     private _canvas: HTMLCanvasElement | null = null;
     private _ctx: CanvasRenderingContext2D | null = null;
     private _scale = 1;
+    private fitScale = 1;
+    readonly maxScale = 4;
+
+    get minScale(): number {
+        return Math.min(0.2, this.fitScale);
+    }
     private _offsetX = 0;
     private _offsetY = 0;
 
@@ -447,20 +490,42 @@ export class Graph {
         this._ctx = ctx;
     }
 
-    panBy(deltaX: number, deltaY: number): void {
-        this._offsetX += deltaX;
-        this._offsetY += deltaY;
+    panBy(deltaX: number, deltaY: number): boolean {
+        const previousX = this._offsetX;
+        const previousY = this._offsetY;
+        this.keepGraphInView(deltaX, deltaY);
         this.requestRedraw();
+        return this._offsetX !== previousX || this._offsetY !== previousY;
+    }
+
+    private keepGraphInView(deltaX = 0, deltaY = 0): void {
+        const bounds = this.getNodesBounds();
+        if (!bounds || !this._canvas) return;
+        const { width, height } = canvasViewport(this._canvas);
+        // По горизонтали оставляем возможность свободно двигать ветки.
+        const insetX = Math.min(48, width / 2);
+        this._offsetX = Math.max(insetX - bounds.maxX * this._scale,
+            Math.min(this._offsetX + deltaX, width - insetX - bounds.minX * this._scale));
+
+        // Отступ от крайних вершин задаётся в пикселях экрана при любом масштабе.
+        const gap = Math.min(24, height / 2);
+        const top = gap - bounds.minY * this._scale;
+        const bottom = height - gap - bounds.maxY * this._scale;
+        const treeHeight = (bounds.maxY - bounds.minY) * this._scale;
+        this._offsetY = treeHeight <= height
+            ? (top + bottom) / 2
+            : Math.max(bottom, Math.min(this._offsetY + deltaY, top));
     }
 
     zoomAt(screenX: number, screenY: number, factor: number): void {
-        const nextScale = Math.min(4, Math.max(0.2, this._scale * factor));
+        const nextScale = Math.min(this.maxScale, Math.max(this.minScale, this._scale * factor));
         const graphX = (screenX - this._offsetX) / this._scale;
         const graphY = (screenY - this._offsetY) / this._scale;
 
         this._scale = nextScale;
         this._offsetX = screenX - graphX * this._scale;
         this._offsetY = screenY - graphY * this._scale;
+        this.keepGraphInView();
         this.requestRedraw();
     }
 
@@ -471,23 +536,61 @@ export class Graph {
         this.requestRedraw();
     }
 
+    centerOnNode(node: Node): void {
+        const bounds = this.getNodeBounds(node);
+        if (!this._canvas || !bounds || this.isItemHidden(node)) return;
+        const { width, height } = canvasViewport(this._canvas);
+        this._scale = Math.min(1, height / 220);
+        this._offsetX = width / 2 - (bounds.minX + bounds.maxX) / 2 * this._scale;
+        this._offsetY = height / 2 - (bounds.minY + bounds.maxY) / 2 * this._scale;
+        this.requestRedraw();
+    }
+
     fitViewportToNodes(viewportWidth?: number, viewportHeight?: number, padding: number = 60): void {
         if (!this._canvas || this._nodes.length === 0) return;
 
         const bounds = this.getNodesBounds();
         if (!bounds) return;
 
-        const width = viewportWidth || this._canvas.width;
-        const height = viewportHeight || this._canvas.height;
+        const viewport = canvasViewport(this._canvas);
+        const width = viewportWidth || viewport.width;
+        const height = viewportHeight || viewport.height;
         const contentWidth = Math.max(bounds.maxX - bounds.minX + padding * 2, 1);
         const contentHeight = Math.max(bounds.maxY - bounds.minY + padding * 2, 1);
         const fitScale = Math.min(1, width / contentWidth, height / contentHeight);
         const centerX = (bounds.minX + bounds.maxX) / 2;
         const centerY = (bounds.minY + bounds.maxY) / 2;
 
-        this._scale = Math.min(4, Math.max(0.2, fitScale));
+        this._scale = this.fitScale = fitScale;
         this._offsetX = width / 2 - centerX * this._scale;
         this._offsetY = height / 2 - centerY * this._scale;
+        this.requestRedraw();
+    }
+
+    resizeViewport(oldWidth: number, oldHeight: number): void {
+        if (!this._canvas) return;
+        const camera = this.getCamera(oldWidth, oldHeight);
+        this.fitViewportToNodes();
+        this.restoreCamera(camera);
+    }
+
+    getCamera(width?: number, height?: number): GraphCamera | undefined {
+        if (!this._canvas) return;
+        const viewport = canvasViewport(this._canvas);
+        width ??= viewport.width;
+        height ??= viewport.height;
+        if (!width || !height) return;
+        return { ...this.screenToGraph(width / 2, height / 2), zoom: this._scale / this.fitScale };
+    }
+
+    restoreCamera(camera?: GraphCamera): void {
+        if (!this._canvas || !camera || !Number.isFinite(camera.x) || !Number.isFinite(camera.y) ||
+            !Number.isFinite(camera.zoom) || camera.zoom <= 0) return;
+        const { width, height } = canvasViewport(this._canvas);
+        this._scale = Math.min(this.maxScale, Math.max(this.minScale, this.fitScale * camera.zoom));
+        this._offsetX = width / 2 - camera.x * this._scale;
+        this._offsetY = height / 2 - camera.y * this._scale;
+        this.keepGraphInView();
         this.requestRedraw();
     }
 
@@ -498,6 +601,7 @@ export class Graph {
         let maxY = -Infinity;
 
         for (const node of this._nodes) {
+            if (this.isItemHidden(node)) continue;
             const bounds = this.getNodeBounds(node);
             if (!bounds) continue;
 
@@ -510,6 +614,27 @@ export class Graph {
         return minX === Infinity
             ? null
             : { minX, minY, maxX, maxY };
+    }
+
+    private getEffectCenter(node: Node): EffectCenter | undefined {
+        const bounds = this.getNodeBounds(node);
+        if (!bounds) return;
+        return {
+            x: (bounds.minX + bounds.maxX) / 2,
+            y: (bounds.minY + bounds.maxY) / 2,
+            radius: Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2
+        };
+    }
+
+    awardBurstArea(node: Node): EffectCenter | undefined {
+        const center = this.getEffectCenter(node);
+        if (!center) return;
+        const radius = center.radius * this._scale;
+        return {
+            x: center.x * this._scale + this._offsetX,
+            y: center.y * this._scale + this._offsetY,
+            radius: radius * 1.15 + AwardBurst.reach(radius)
+        };
     }
 
     private getNodeBounds(node: Node): { minX: number; minY: number; maxX: number; maxY: number } | null {
@@ -542,7 +667,7 @@ export class Graph {
             typeof item._height === 'number' &&
             typeof item._x === 'number' &&
             typeof item._y === 'number') {
-            if (item._type === 'rhomb') {
+            if (item._type === 'rhomb' || item._type === 'rhombus') {
                 return {
                     minX: item._x - item._width / 2,
                     minY: item._y - item._height / 2,
@@ -622,20 +747,29 @@ export class Graph {
         };
     }
 
+    get viewportScale(): number {
+        return this._scale;
+    }
+
     applyViewport(ctx: CanvasRenderingContext2D): void {
-        ctx.setTransform(this._scale, 0, 0, this._scale, this._offsetX, this._offsetY);
+        const { scaleX, scaleY } = canvasViewport(ctx.canvas);
+        ctx.setTransform(this._scale * scaleX, 0, 0, this._scale * scaleY,
+            this._offsetX * scaleX, this._offsetY * scaleY);
+    }
+
+    dispose(): void {
+        if (this.frameId !== null) cancelAnimationFrame(this.frameId);
+        this.frameId = null;
+        this._ctx = null;
+        this._canvas = null;
     }
 
     requestRedraw(): void {
-        if (!this._redrawScheduled && this._ctx) {
-            this._redrawScheduled = true;
-            requestAnimationFrame(() => {
-                if (this._ctx) {
-                    this.draw_all_canvas(this._ctx);
-                }
-                this._redrawScheduled = false;
-            });
-        }
+        if (this.frameId !== null || !this._ctx || this.suspended) return;
+        this.frameId = requestAnimationFrame(() => {
+            this.frameId = null;
+            if (this._ctx && !this.suspended) this.draw_all_canvas(this._ctx);
+        });
     }
 
     addNode(node: Node) {
@@ -676,6 +810,116 @@ export class Graph {
         return undefined;
     }
 
+    onUnlocked?: (node: Node) => void;
+
+    prepareUnlocks(alreadyVisible: Set<string>): void {
+        // В NIR достаточно одного полученного предшественника.
+        const candidates = new Set<Node>();
+        for (const edge of this._edges) {
+            const source = edge._source;
+            const target = edge._target;
+            if (edge._achievementState !== 'available' || source?._achievementState !== 'earned' ||
+                target?._achievementState !== 'available') continue;
+            if (hasNodeStatusAnimation(source) && !this.isItemHidden(edge)) candidates.add(target);
+            else alreadyVisible.add(target._id);
+        }
+        candidates.forEach(target => {
+            if (!alreadyVisible.has(target._id)) target._unlock = new UnlockTransition();
+        });
+    }
+
+    startUnlocks(source: Node): void {
+        for (const edge of this._edges) {
+            const target = edge._target;
+            if (edge._source !== source || edge._achievementState !== 'available' || !target?._unlock) continue;
+            if (source._awardBurst) target._unlock.begin(edge, source._awardBurst);
+            else target._unlock = undefined;
+        }
+    }
+
+    revealTree(): void {
+        const nodes = this._nodes.filter(node => node._achievementState && !isNodeHiddenStatus(node));
+        if (!nodes.length) return;
+        this.entrance = new TreeEntrance(nodes, this._edges);
+        this.requestRedraw();
+    }
+
+    finishEntrance(): void {
+        if (!this.entrance) return;
+        this.entrance = undefined;
+        this.requestRedraw();
+    }
+
+    // Фильтры просмотра не меняют состав курса. Учитываем только статус из XML.
+    hasCompletedCourse(): boolean {
+        const course = this._nodes.filter(node => node._achievementState && !isNodeHiddenStatus(node));
+        return course.length > 0 && course.every(node =>
+            node._achievementState === 'earned' && !hasNodeStatusAnimation(node));
+    }
+
+    celebrateBranch(source: Node): void {
+        if (!source._awardBurst) return;
+        const branch = completedBranch(source, this._edges);
+        if (!branch.length) return;
+        const depths = new Map(branch.map((node, i) => [node._id, i] as const));
+        this.waves.push(new GraphWave(depths, source._awardBurst.startedAt + AwardBurst.duration, 'branch'));
+        this.requestRedraw();
+    }
+
+    drawEdgeWaves(ctx: CanvasRenderingContext2D, edge: Edge, start: Point, end: Point): void {
+        for (const wave of this.waves) wave.drawEdge(ctx, edge, start, end, this.viewportScale);
+    }
+
+    private advanceUnlocks(now: number): void {
+        for (const node of this._nodes) {
+            const transition = node._unlock;
+            if (!transition?.edge) continue;
+            transition.advance(now);
+            if (transition.opening >= 1) {
+                node._unlock = undefined;
+                this.onUnlocked?.(node);
+            } else {
+                this.requestRedraw();
+            }
+        }
+    }
+
+    private drawUnlockingNode(node: Node, ctx: CanvasRenderingContext2D, transition: UnlockTransition): void {
+        const center = this.getEffectCenter(node);
+        if (!center) return this.drawItem(node, ctx);
+        const { opening, reveal } = transition;
+        const label = node._label;
+        const color = node._color;
+        try {
+            node._label = undefined;
+            node._color = `rgb(${207 + 48 * reveal}, ${216 - 3 * reveal}, ${220 - 141 * reveal})`;
+            this.drawItem(node, ctx);
+        } finally {
+            node._label = label;
+            node._color = color;
+        }
+
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        if (opening > 0) {
+            ctx.beginPath();
+            ctx.arc(0, 0, center.radius + (3 + 15 * opening) / this._scale, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 174, 0, ${1 - opening})`;
+            ctx.lineWidth = 3 / this._scale;
+            ctx.stroke();
+        }
+        if (label) {
+            label.drawLocked(ctx, opening, reveal);
+        } else {
+            Label.drawLockIcon(ctx, Math.min(1, opening * 3));
+        }
+        ctx.restore();
+        if (reveal > 0 && label) {
+            ctx.globalAlpha *= reveal;
+            label.draw_canvas(ctx);
+        }
+    }
+
     draw_all_canvas(ctx: CanvasRenderingContext2D) {
         if (!this._ctx || !this._canvas) return;
 
@@ -684,19 +928,165 @@ export class Graph {
         ctx.save();
         this.applyViewport(ctx);
 
+        const now = performance.now();
+        this.advanceUnlocks(now);
+        if (this.entrance) {
+            if (this.entrance.advance(now)) this.requestRedraw();
+            else this.entrance = undefined;
+        }
+        if (this.waves.length) {
+            this.waves = this.waves.filter(wave => wave.advance(now));
+            if (this.waves.length) this.requestRedraw();
+        }
+
+        // На совпадающих участках другие линии не должны закрывать выделенную стрелку.
         for (const edge of this._edges) {
-            if (edge) {
-                edge.draw_canvas(ctx)
+            if (edge !== this.hovered && edge !== this.clicked && !this.isItemHidden(edge)) {
+                this.drawItem(edge, ctx);
+            }
+        }
+        if (this.clicked instanceof Edge && !this.isItemHidden(this.clicked)) this.drawItem(this.clicked, ctx);
+        if (this.hovered instanceof Edge && this.hovered !== this.clicked && !this.isItemHidden(this.hovered)) {
+            this.drawItem(this.hovered, ctx);
+        }
+
+        for (const node of this._nodes) {
+            if (node._awardBurst?.finished(now)) node._awardBurst = undefined;
+            if (this.isItemHidden(node)) continue;
+            const reveal = this.entrance?.opacity(node) ?? 1;
+            if (!reveal) continue;
+            const effect = this.getRenderEffect(node);
+            const originalColor = node._color;
+            ctx.save();
+            try {
+                if (reveal < 1 || node._awardBurst) {
+                    const scale = node._awardBurst?.nodeScale(now) ?? (0.78 + 0.22 * reveal);
+                    ctx.globalAlpha = reveal;
+                    const center = this.getEffectCenter(node);
+                    if (scale !== 1 && center) {
+                        ctx.translate(center.x, center.y);
+                        ctx.scale(scale, scale);
+                        ctx.translate(-center.x, -center.y);
+                    }
+                }
+                applyNodeStatusCanvasStyle(node, ctx);
+                applyNodeNeighborhoodCanvasStyle(ctx, effect);
+                // В NIR заливка всегда обозначает серверный статус, цвет анализа показываем кольцом.
+                if (effect?.color && !node._achievementState) node._color = effect.color;
+                if (node._unlock) this.drawUnlockingNode(node, ctx, node._unlock);
+                else this.drawItem(node, ctx);
+            } finally {
+                node._color = originalColor;
+                ctx.restore();
             }
         }
 
         for (const node of this._nodes) {
-            if (node) {
-                node.draw_canvas(ctx)
-            }
+            const effect = this.getRenderEffect(node);
+            const celebrate = hasNodeStatusAnimation(node);
+            const showRing = effect?.animation || (node._achievementState && effect?.color);
+            const burst = node._awardBurst;
+            if ((!celebrate && !showRing && !burst && !this.waves.length) || this.isItemHidden(node)) continue;
+            const center = this.getEffectCenter(node);
+            if (!center) continue;
+            if (this.entrance && this.entrance.opacity(node) < 1) continue;
+            if (celebrate) drawNodeStatusAnimation(node, ctx, center);
+            if (showRing && effect) drawNodeNeighborhoodAnimation(center, ctx, effect);
+            for (const wave of this.waves) wave.drawNode(ctx, node, center, this.viewportScale);
+            burst?.draw(ctx, center, this.viewportScale, now);
+            if (celebrate || effect?.animation || burst) this.requestRedraw();
+        }
+        ctx.restore();
+    }
+
+    private drawItem(item: GraphItem, ctx: CanvasRenderingContext2D): void {
+        const fade = this.entrance && item instanceof Edge ? this.entrance.opacity(item) : 1;
+        if (!fade) return;
+        if (fade < 1) {
+            ctx.save();
+            ctx.globalAlpha = fade;
+        }
+        if (item === this.clicked && !(item instanceof Node && item._achievementState)) {
+            item.draw_clicked(ctx);
+        } else if (item === this.hovered) {
+            item.draw_hovered(ctx);
+        } else {
+            item.draw_canvas(ctx);
+        }
+        if (fade < 1) ctx.restore();
+    }
+
+    isItemHidden(item: GraphItemBase | null | undefined): boolean {
+        if (!item) return false;
+        if (item instanceof Node) {
+            return isNodeHiddenStatus(item) || Boolean(this.getRenderEffect(item)?.hidden);
+        }
+        if (item instanceof Edge) {
+            return Boolean(this.isItemHidden(item._source) || this.isItemHidden(item._target));
+        }
+        return false;
+    }
+
+    setNeighborhoodEffects(effects: Map<string, NeighborhoodRenderEffect>): void {
+        this._neighborhoodEffects = new Map(effects);
+        this.requestRedraw();
+    }
+
+    clearNeighborhoodEffects(): void {
+        if (this._neighborhoodEffects.size === 0) return;
+        this._neighborhoodEffects.clear();
+        this.requestRedraw();
+    }
+
+    getNeighborhoodEffect(item: GraphItemBase | null | undefined): NeighborhoodRenderEffect | undefined {
+        if (!item) return undefined;
+        return this._neighborhoodEffects.get(item._id);
+    }
+
+    setReachabilityEffects(effects: Map<string, NeighborhoodRenderEffect>, animate = false): void {
+        this._reachabilityEffects = new Map(effects);
+        this.waves = this.waves.filter(wave => wave.kind !== 'reach');
+        if (animate) {
+            const depths = new Map<string, number>();
+            effects.forEach((effect, id) => {
+                if (effect.depth !== undefined) depths.set(id, effect.depth);
+            });
+            if (depths.size) this.waves.push(new GraphWave(depths, performance.now(), 'reach'));
+        }
+        this.requestRedraw();
+    }
+
+    clearReachabilityEffects(): void {
+        if (this._reachabilityEffects.size === 0) return;
+        this._reachabilityEffects.clear();
+        this.waves = this.waves.filter(wave => wave.kind !== 'reach');
+        this.requestRedraw();
+    }
+
+    getReachabilityEffect(item: GraphItemBase | null | undefined): NeighborhoodRenderEffect | undefined {
+        if (!item) return undefined;
+        return this._reachabilityEffects.get(item._id);
+    }
+
+    getRenderEffect(item: GraphItemBase | null | undefined): NeighborhoodRenderEffect | undefined {
+        if (!item) return undefined;
+
+        const neighborhoodEffect = this.getNeighborhoodEffect(item);
+        let reachabilityEffect = this.getReachabilityEffect(item);
+        if (reachabilityEffect?.depth && this.waves.some(wave => wave.kind === 'reach' && wave.pending(item._id))) {
+            reachabilityEffect = { dim: true };
         }
 
-        ctx.restore();
+        if (!neighborhoodEffect) return reachabilityEffect;
+        if (!reachabilityEffect) return neighborhoodEffect;
+
+        return {
+            color: neighborhoodEffect.color || reachabilityEffect.color,
+            animation: neighborhoodEffect.animation || reachabilityEffect.animation,
+            hidden: Boolean(neighborhoodEffect.hidden || reachabilityEffect.hidden),
+            dim: Boolean(neighborhoodEffect.dim || reachabilityEffect.dim),
+            depth: neighborhoodEffect.depth ?? reachabilityEffect.depth
+        };
     }
 
     // ==================== API ВЫБОРА (SELECTION) ====================
@@ -739,7 +1129,7 @@ export class Graph {
     }
 
     canSelect(item: GraphItem): boolean {
-        if (item._graph !== this) return false;
+        if (item._graph !== this || this.isItemHidden(item)) return false;
         return this._selectionManager.canSelect(item).can;
     }
 
@@ -966,70 +1356,59 @@ export class Graph {
 
     // Найти элемент по координатам
     getItemAt(x: number, y: number): GraphItem | null {
-        // Проверяем edges сначала (они поверх nodes)
-        for (let i = this._edges.length - 1; i >= 0; i--) {
-            const edge = this._edges[i];
-            if (edge && edge.is_inside(x, y)) {
-                return edge;
+        // Вершины рисуются поверх рёбер.
+        for (const items of [this._nodes, this._edges]) {
+            for (let index = items.length - 1; index >= 0; index--) {
+                const item = items[index];
+                if (this.entrance && this.entrance.opacity(item) < 0.5) continue;
+                if (!this.isItemHidden(item) && item.is_inside(x, y)) return item;
             }
         }
-
-        // Проверяем nodes
-        for (let i = this._nodes.length - 1; i >= 0; i--) {
-            const node = this._nodes[i];
-            if (node && node.is_inside(x, y)) {
-                return node;
-            }
-        }
-
         return null;
     }
 
-    // Удаление элементов
+    private detach(item: GraphItem): void {
+        this._selectionManager.remove(item);
+        this._attachedEvents.delete(item._id);
+        this._eventStyles.delete(item._id);
+        this._emphasizedItems = this._emphasizedItems.filter(current => current !== item);
+        if (this.hovered === item) this.hovered = null;
+        if (this.clicked === item) this.clicked = null;
+        item._graph = null;
+    }
+
     removeNode(nodeId: string): boolean {
-        const initialLength = this._nodes.length;
-        this._nodes = this._nodes.filter(n => n._id !== nodeId);
-
-        // Удаляем связанные события и стили
-        this._attachedEvents.delete(nodeId);
-        this._eventStyles.delete(nodeId);
-
-        // Снимаем выделение если элемент был выбран
         const node = this.getNode(nodeId);
-        if (node) {
-            this.deselect(node);
-            this.deEmphasize(node);
-        }
-
-        // Удаляем связанные ребра
+        if (!node) return false;
+        this.detach(node);
+        this._neighborhoodEffects.delete(nodeId);
+        this._reachabilityEffects.delete(nodeId);
+        this._nodes = this._nodes.filter(current => current !== node);
         this._edges = this._edges.filter(edge => {
-            const lineEdge = edge as Line;
-            return lineEdge._source?._id !== nodeId && lineEdge._target?._id !== nodeId;
+            if (edge._source !== node && edge._target !== node) return true;
+            this.detach(edge);
+            return false;
         });
-
-        return this._nodes.length < initialLength;
+        return true;
     }
 
     removeEdge(edgeId: string): boolean {
-        const initialLength = this._edges.length;
-        this._edges = this._edges.filter(e => e._id !== edgeId);
-
-        // Удаляем связанные события и стили
-        this._attachedEvents.delete(edgeId);
-        this._eventStyles.delete(edgeId);
-
-        // Снимаем выделение если элемент был выбран
         const edge = this.getEdge(edgeId);
-        if (edge) {
-            this.deselect(edge);
-            this.deEmphasize(edge);
-        }
-
-        return this._edges.length < initialLength;
+        if (!edge) return false;
+        this.detach(edge);
+        this._edges = this._edges.filter(current => current !== edge);
+        return true;
     }
 
     // Очистка всего графа
     clear(): void {
+        for (const item of this.getAllItems()) item._graph = null;
+        this._neighborhoodEffects.clear();
+        this._reachabilityEffects.clear();
+        this.waves = [];
+        this.entrance = undefined;
+        this.hovered = null;
+        this.clicked = null;
         this._nodes = [];
         this._edges = [];
         this._selectionManager.clear();
@@ -1043,6 +1422,7 @@ export class Graph {
 // ==================== БАЗОВЫЙ КЛАСС ДЛЯ ВСЕХ ЭЛЕМЕНТОВ ====================
 
 export abstract class GraphItemBase {
+    _achievementState?: string;
     abstract _id: string;
     abstract _type: string;
     abstract _graph: Graph | null;
@@ -1070,6 +1450,17 @@ export abstract class GraphItemBase {
 }
 
 export abstract class Node extends GraphItemBase  {
+    _dialectType?: string;
+    _details?: { description?: string; condition?: string; rarity?: string };
+    _status: AchievementFlag = 'achived';
+    _statusAnimation?: string;
+    _statusReaction?: string;
+    _statusAnimationStart = 0;
+    _celebrating = false;
+    _awardBurst?: AwardBurst;
+    _unlock?: UnlockTransition;
+    _pendingAwardId?: string;
+    abstract _label?: Label;
     abstract _id: string;
     abstract _type: string;
     abstract _dialect?: string;
@@ -1286,6 +1677,7 @@ export class Rectangle extends Node implements IRectangle  {
                 this._label_info.endY = this._y + this._height / 2
             }
 
+            if (this._label_info.icon) this._label_info.iconHeight = this._height;
             this._label = new Label(this._label_info)
         }
 
@@ -1451,6 +1843,7 @@ export class Rectangle extends Node implements IRectangle  {
 
         if (!this.isGlowing) {
             this.glowRadius = 0;
+            this.draw_canvas(ctx);
             return;
         }
         //const gradient = ctx.createLinearGradient(
@@ -1486,6 +1879,7 @@ export class Rectangle extends Node implements IRectangle  {
 
         // Если радиус подсветки превышает максимальный, сбрасываем его
         if (this.glowRadius > this.glowMaxRadius) {
+            this.isGlowing = false;
             this.glowRadius = 0;
             return;
         }
@@ -1493,8 +1887,7 @@ export class Rectangle extends Node implements IRectangle  {
 
 
         // Запускаем следующий кадр анимации
-        //requestAnimationFrame(this.draw_hovered(ctx));
-        requestAnimationFrame(() => this.draw_hovered(ctx));
+        this._graph?.requestRedraw();
 
     }
 
@@ -1837,6 +2230,7 @@ export class Circle extends Node implements ICircle {
 
         if (!this.isGlowing) {
             this.glowRadius = 0;
+            this.draw_canvas(ctx);
             return;
         }
 
@@ -1865,6 +2259,7 @@ export class Circle extends Node implements ICircle {
 
         // Если радиус подсветки превышает максимальный, сбрасываем его
         if (this.glowRadius > this.glowMaxRadius) {
+            this.isGlowing = false;
             this.glowRadius = 0;
             return;
         }
@@ -1872,8 +2267,7 @@ export class Circle extends Node implements ICircle {
 
 
         // Запускаем следующий кадр анимации
-        //requestAnimationFrame(this.draw_hovered(ctx));
-        requestAnimationFrame(() => this.draw_hovered(ctx));
+        this._graph?.requestRedraw();
 
     }
 
@@ -2194,6 +2588,7 @@ export class Ellipse extends Node implements IEllipse {
     draw_hovered(ctx: CanvasRenderingContext2D) {
         if (!ctx) return;
 
+        ctx.save();
         const radian = this.rotation! * Math.PI / 180;
 
         ctx.beginPath();
@@ -2219,6 +2614,7 @@ export class Ellipse extends Node implements IEllipse {
     draw_clicked(ctx: CanvasRenderingContext2D) {
         if (!ctx) return;
 
+        ctx.save();
         const radian = this.rotation! * Math.PI / 180;
 
         ctx.beginPath();
@@ -4014,6 +4410,18 @@ export class CustomShape extends Node implements IShape {
 
 
 export abstract class Edge extends GraphItemBase {
+    _direction?: string;
+
+    get direction(): 'none' | 'forward' | 'backward' {
+        const explicit = this._direction?.trim().toLowerCase();
+        if (explicit === 'forward' || explicit === 'backward' || explicit === 'none') return explicit;
+        if (this._endArrow && !this._startArrow) return 'forward';
+        if (this._startArrow && !this._endArrow) return 'backward';
+        return 'none';
+    }
+
+    abstract _startArrow?: ArrowHead;
+    abstract _endArrow?: ArrowHead;
     abstract _id: string;
     abstract _type: string;
     abstract _dialect?: string;
@@ -4201,6 +4609,8 @@ export class Line extends Edge implements ILine {
     constructor(line: ILine, endArrow?: string, startArrow?: string, target?: Node, source?: Node) {
         super();
 
+        this._direction = line.direction;
+        this._achievementState = line.status;
         this._id = line.id
         //this.type = type
         //if (type != 'line') return;
@@ -4292,28 +4702,35 @@ export class Line extends Edge implements ILine {
 
     }
 
-    draw_canvas(ctx: CanvasRenderingContext2D) {
+    draw_canvas(ctx: CanvasRenderingContext2D, highlight?: string) {
         if (!ctx) return;
 
-        const radian = this.rotation! * Math.PI / 180;
+        const scale = this._graph?.viewportScale ?? 1;
+        const adaptive = Boolean(this._achievementState);
+        const unlock = this._achievementState === 'available' ? this._target?._unlock : undefined;
+        const waiting = unlock && !unlock.opening;
+        const dashed = this._isEdgeDash || waiting;
+        const dark = adaptive && this._graph?.darkTheme;
+        const locked = waiting || this._achievementState === 'locked';
+        const darkColor = locked ? '#91a5bd' : this._achievementState === 'earned' ? '#57d88a' : '#ffc250';
+        const color = highlight ?? (dark ? darkColor : waiting ? '#90a4ae' : this.color);
         const centerX = (this.startX + this.endX) / 2;
         const centerY = (this.startY + this.endY) / 2;
+        const startHead = this._startArrow instanceof TriangleArrowHead ? this._startArrow.geometry() : undefined;
+        const endHead = this._endArrow instanceof TriangleArrowHead ? this._endArrow.geometry() : undefined;
+        // Линия заканчивается под основанием наконечника, не выступая за его остриё.
+        const start = startHead?.join ?? { x: this.startX, y: this.startY };
+        const end = endHead?.join ?? { x: this.endX, y: this.endY };
 
         ctx.save();
-
         ctx.translate(centerX, centerY);
-        ctx.rotate(radian);
+        ctx.rotate((this.rotation ?? 0) * Math.PI / 180);
+        ctx.translate(-centerX, -centerY);
 
         ctx.beginPath();
-        ctx.moveTo(-((this.endX - this.startX) / 2), -((this.endY - this.startY) / 2));
-
-        //rotation FIX
-        if (typeof this.points !== 'undefined') {
-            const path = [
-                { x: this.startX - centerX, y: this.startY - centerY }, // Переводим в локальные координаты
-                ...this.points.map(p => ({ x: p.x - centerX, y: p.y - centerY })),
-                { x: this.endX - centerX, y: this.endY - centerY }
-            ];
+        ctx.moveTo(start.x, start.y);
+        if (this.points?.length) {
+            const path = [start, ...this.points, end];
 
             if (this._is_corners_rounded) {
                 // Рисуем первый сегмент до начала первого скругления
@@ -4328,6 +4745,7 @@ export class Line extends Edge implements ILine {
                     const dx = next.x - current.x;
                     const dy = next.y - current.y;
                     const distance = Math.hypot(dx, dy);
+                    if (!distance) continue;
                     const direction = {
                         x: dx / distance,
                         y: dy / distance
@@ -4390,132 +4808,71 @@ export class Line extends Edge implements ILine {
 
 
             } else {
-                for (let i = 0; i < this.points.length; i++) {
-                    const deltaX = this.points[i].x - centerX;
-                    const deltaY = this.points[i].y - centerY;
-                    //const newX = deltaX * Math.cos(radian) - deltaY * Math.sin(radian);
-                    //const newY = deltaX * Math.sin(radian) + deltaY * Math.cos(radian);
-                    //ctx.lineTo(newX, newY);
-                    ctx.lineTo(deltaX, deltaY);
-                }
-            }            
+                for (const point of this.points) ctx.lineTo(point.x, point.y);
+            }
         }
+        ctx.lineTo(end.x, end.y);
 
-        ctx.lineTo(((this.endX - this.startX) / 2), ((this.endY - this.startY) / 2));
-
-        if (typeof this.lineWidth !== 'undefined') {
-            ctx.lineWidth = this.lineWidth;
+        // При отдалении не даём штрихам и промежуткам сливаться в одну бледную линию.
+        const minWidth = dashed ? 1.4 : 1.8;
+        const width = this._achievementState === 'earned'
+            ? Math.max(this.lineWidth * 1.5, 3 / scale)
+            : adaptive ? Math.max(this.lineWidth, minWidth / scale) : this.lineWidth;
+        ctx.lineWidth = highlight && adaptive ? width + 0.6 / scale : width;
+        if (color) ctx.strokeStyle = color;
+        if (dashed) {
+            const unit = adaptive ? Math.max(1, 0.8 / scale) : 1;
+            ctx.setLineDash([5 * unit, 3 * unit]);
         }
-
-        if (typeof this.color !== 'undefined' && this.color.length > 0) {
-            ctx.strokeStyle = this.color!;
-        }
-
-        if (this._isEdgeDash) {
-            ctx.setLineDash([5, 3]);
-        }
-
         ctx.stroke();
-        ctx.closePath();
-
-        if (this._isEdgeDash) {
-            ctx.setLineDash([]);
+        if (dashed) ctx.setLineDash([]);
+        this._graph?.drawEdgeWaves(ctx, this, start, end);
+        if (unlock?.edge === this && unlock.travel > 0 && unlock.travel < 1) {
+            drawEdgePulse(ctx, this, start, end, unlock.travel, scale);
         }
 
-        //ctx.strokeStyle = '#0000ff';
-
+        const lightHead = locked ? '#52677c' : this._achievementState === 'available' ? '#b76505' : color;
+        const headColor = highlight ?? (dark ? color : lightHead);
+        if (this._endArrow instanceof TriangleArrowHead) {
+            this._endArrow.draw_canvas(ctx, headColor, endHead);
+        } else {
+            this._endArrow?.draw_canvas(ctx);
+        }
+        if (this._startArrow instanceof TriangleArrowHead) {
+            this._startArrow.draw_canvas(ctx, headColor, startHead);
+        } else {
+            this._startArrow?.draw_canvas(ctx);
+        }
         ctx.restore();
-
-        //for now
-
-        if (typeof this._endArrow !== 'undefined') {
-            this._endArrow.draw_canvas(ctx)
-        }
-
-        if (typeof this._startArrow !== 'undefined') {
-            this._startArrow.draw_canvas(ctx)
-        }
-
-        
-
-        if (typeof this._label !== 'undefined') {
-            this._label.draw_canvas(ctx)
-        }
+        this._label?.draw_canvas(ctx);
     }
 
     draw_hovered(ctx: CanvasRenderingContext2D) {
-        if (!ctx) return;
-        const radian = this.rotation! * Math.PI / 180;
-        const centerX = (this.startX + this.endX) / 2;
-        const centerY = (this.startY + this.endY) / 2;
-
-        ctx.save();
-
-        ctx.translate(centerX, centerY);
-        ctx.rotate(radian);
-
-        ctx.beginPath();
-        ctx.moveTo(-((this.endX - this.startX) / 2), -((this.endY - this.startY) / 2));
-        // без поворота
-        if (typeof this.points !== 'undefined') {
-            for (let i = 0; i < this.points.length; i++) {
-                ctx.lineTo(this.points[i].x, this.points[i].y);
-            }
-        }
-        ctx.lineTo(((this.endX - this.startX) / 2), ((this.endY - this.startY) / 2));
-        if (typeof this.lineWidth !== 'undefined') {
-            ctx.lineWidth = this.lineWidth;
-        }
-        //if (typeof this.color !== 'undefined' && this.color.length > 0) {
-        ctx.strokeStyle = 'gold';
-        //}
-        ctx.stroke();
-        ctx.closePath();
-
-        ctx.restore();
+        this.draw_canvas(ctx, this._achievementState ? (this._graph?.darkTheme ? '#83c9ff' : '#2265b1') : 'gold');
     }
 
     draw_clicked(ctx: CanvasRenderingContext2D) {
-        if (!ctx) return;
-        const radian = this.rotation! * Math.PI / 180;
-        const centerX = (this.startX + this.endX) / 2;
-        const centerY = (this.startY + this.endY) / 2;
-
-        ctx.save();
-
-        ctx.translate(centerX, centerY);
-        ctx.rotate(radian);
-
-        ctx.beginPath();
-        ctx.moveTo(-((this.endX - this.startX) / 2), -((this.endY - this.startY) / 2));
-        // без поворота
-        if (typeof this.points !== 'undefined') {
-            for (let i = 0; i < this.points.length; i++) {
-                ctx.lineTo(this.points[i].x, this.points[i].y);
-            }
-        }
-        ctx.lineTo(((this.endX - this.startX) / 2), ((this.endY - this.startY) / 2));
-        if (typeof this.lineWidth !== 'undefined') {
-            ctx.lineWidth = this.lineWidth;
-        }
-        //if (typeof this.color !== 'undefined' && this.color.length > 0) {
-        ctx.strokeStyle = '#b57281';
-        //}
-        ctx.stroke();
-        ctx.closePath();
-
-        ctx.restore();
+        this.draw_canvas(ctx, this._achievementState ? (this._graph?.darkTheme ? '#62b4ff' : '#184a91') : '#b57281');
     }
 
-    //TODO:
     is_inside(mouseX: number, mouseY: number): boolean {
-        // Простая проверка расстояния до линии
-        const distance = this.pointToLineDistance(mouseX, mouseY,
-            this._startX, this._startY, this._endX, this._endY);
-
-        // Пороговое расстояние для клика (например, 5 пикселей)
-        const threshold = 5;
-        return distance <= threshold;
+        // Проверяем реальные отрезки ломаной, а не диагональ между концами.
+        const angle = -(this.rotation ?? 0) * Math.PI / 180;
+        if (angle) {
+            const cx = (this.startX + this.endX) / 2;
+            const cy = (this.startY + this.endY) / 2;
+            const dx = mouseX - cx, dy = mouseY - cy;
+            mouseX = cx + dx * Math.cos(angle) - dy * Math.sin(angle);
+            mouseY = cy + dx * Math.sin(angle) + dy * Math.cos(angle);
+        }
+        const threshold = this._achievementState ? 4 / (this._graph?.viewportScale ?? 1) : 5;
+        let x = this.startX, y = this.startY;
+        for (const point of this.points ?? []) {
+            if (this.pointToLineDistance(mouseX, mouseY, x, y, point.x, point.y) <= threshold) return true;
+            x = point.x;
+            y = point.y;
+        }
+        return this.pointToLineDistance(mouseX, mouseY, x, y, this.endX, this.endY) <= threshold;
     }
 
     private pointToLineDistance(px: number, py: number,
@@ -4662,65 +5019,59 @@ export class TriangleArrowHead extends ArrowHead {
 
     }
 
-    draw_canvas(ctx: CanvasRenderingContext2D) {
+    geometry() {
+        const edge = this._edge;
+        const atEnd = this._position === 'end';
+        const x = atEnd ? edge._endX : edge._startX;
+        const y = atEnd ? edge._endY : edge._startY;
+        const points = edge._points;
+        const adjacent = points?.[atEnd ? points.length - 1 : 0];
+        const dx = x - (adjacent?.x ?? (atEnd ? edge._startX : edge._endX));
+        const dy = y - (adjacent?.y ?? (atEnd ? edge._startY : edge._endY));
+        const segment = Math.hypot(dx, dy);
+        if (!segment) return undefined;
 
-        let startX: number, endX: number;
-        let startY: number, endY: number;
+        const ux = dx / segment, uy = dy / segment;
+        const scale = edge._graph?.viewportScale ?? 1;
+        const adaptive = Boolean(edge._achievementState);
+        // Размер в экранных пикселях ограничен длиной последнего отрезка.
+        const node = atEnd ? edge._target : edge._source;
+        const effect = adaptive && node ? edge._graph?.getRenderEffect(node) : undefined;
+        const ring = effect?.animation || (node?._achievementState && effect?.color);
+        const gap = adaptive ? Math.min(ring ? 17 + 1 / scale : 3 / scale, segment * 0.3) : 0;
+        const doubleHead = edge._startArrow && edge._endArrow && !points?.length;
+        const length = adaptive
+            ? Math.min((segment - gap) * (doubleHead ? 0.25 : 0.5), Math.max(8, Math.min(20, this._length * 1.2 * scale)) / scale)
+            : this._length * Math.cos(Math.PI / 6);
+        const halfWidth = adaptive ? length * 0.5 : this._length / 2;
+        const tip = { x: x - ux * gap, y: y - uy * gap };
+        const baseX = tip.x - ux * length, baseY = tip.y - uy * length;
+        return {
+            tip,
+            left: { x: baseX - uy * halfWidth, y: baseY + ux * halfWidth },
+            right: { x: baseX + uy * halfWidth, y: baseY - ux * halfWidth },
+            join: adaptive ? { x: baseX + ux * length * 0.1, y: baseY + uy * length * 0.1 } : tip
+        };
+    }
 
-        if (this._position === 'end') {
-            if (typeof this._edge._points !== 'undefined' && this._edge._points.length > 0) {
-                const last_i = this._edge._points.length - 1
-                startX = this._edge._points[last_i].x
-                startY = this._edge._points[last_i].y
-            } else {
-                startX = this._edge._startX
-                startY = this._edge._startY
-            }
-            endX = this._edge._endX
-            endY = this._edge._endY
-        } else if (this._position === 'start') {
-            if (typeof this._edge._points !== 'undefined' && this._edge._points.length > 0) {
-                startX = this._edge._points[0].x
-                startY = this._edge._points[0].y
-            } else {
-                startX = this._edge._endX
-                startY = this._edge._endY
-            }
-            endX = this._edge._startX
-            endY = this._edge._startY
-        }
-
-        // if startX ... not defind
-
-        // midle
-        //const arrowX = (startX! + endX!) / 2;
-        //const arrowY = (startY! + endY!) / 2;
-
-        const arrowX = endX!; // - length / 2 ????
-        const arrowY = endY!;
-
-        const angle = Math.atan2(endY! - startY!, endX! - startX!);
-
-        // Рисуем стрелку в середине линии
+    draw_canvas(ctx: CanvasRenderingContext2D, color = this._color, head = this.geometry()) {
+        if (!head) return;
+        ctx.save();
         ctx.beginPath();
-        ctx.moveTo(arrowX, arrowY);
-        ctx.lineTo(arrowX - this._length * Math.cos(angle - Math.PI / 6), arrowY - this._length * Math.sin(angle - Math.PI / 6));
-        ctx.lineTo(arrowX - this._length * Math.cos(angle + Math.PI / 6), arrowY - this._length * Math.sin(angle + Math.PI / 6));
-        ctx.lineTo(arrowX, arrowY);
-        ctx.lineTo(arrowX - this._length * Math.cos(angle - Math.PI / 6), arrowY - this._length * Math.sin(angle - Math.PI / 6));
-        ctx.closePath()
-
-        if (typeof this._color !== 'undefined') {
-            ctx.strokeStyle = this._color;
+        ctx.moveTo(head.tip.x, head.tip.y);
+        ctx.lineTo(head.left.x, head.left.y);
+        ctx.lineTo(head.right.x, head.right.y);
+        ctx.closePath();
+        if (!this._edge._achievementState) {
+            ctx.lineWidth = 1;
+            if (color) ctx.strokeStyle = color;
+            ctx.stroke();
         }
-        ctx.stroke();
-
-        ctx.strokeStyle = 'black';
-
-        if (typeof this._color !== 'undefined') {
-            ctx.fillStyle = this._color;
+        if (color) {
+            ctx.fillStyle = color;
             ctx.fill();
         }
+        ctx.restore();
     }
 
     draw_hovered(ctx: CanvasRenderingContext2D) {
@@ -5070,7 +5421,10 @@ export class CrowFootArrowHead extends ArrowHead {
 //implements ILabel
 export class Label {
     _text: string
-    _icon?: 'lock'
+    _icon?: ILabel['icon']
+    private achievementIcon?: AchievementIconLabel;
+    private readonly locked: boolean;
+    private readonly iconHeight?: number;
     _startX: number
     _startY: number
     _endX: number
@@ -5088,6 +5442,10 @@ export class Label {
     constructor(label: ILabel) {
         this._text = label.text
         this._icon = label.icon
+        this.locked = Boolean(label.locked || label.icon === 'lock');
+        this.iconHeight = label.iconHeight;
+        const icon = getAchievementIcon(label.icon);
+        if (icon) this.achievementIcon = new AchievementIconLabel(icon, label.iconHeight);
         if (typeof label.startX !== 'undefined') {
             this._startX = label.startX
         } else throw Error('Invalid data');
@@ -5161,8 +5519,13 @@ export class Label {
 
         ctx.textBaseline = 'middle';
 
-        if (this._icon === 'lock') {
-            this.drawLockIcon(ctx);
+        if (this.locked) {
+            this.drawLocked(ctx);
+            ctx.restore();
+            return;
+        }
+        if (this.achievementIcon && typeof Path2D !== 'undefined') {
+            this.achievementIcon.draw(ctx, this._text, length);
             ctx.restore();
             return;
         }
@@ -5210,7 +5573,33 @@ export class Label {
         ctx.restore();
     }
 
-    private drawLockIcon(ctx: CanvasRenderingContext2D): void {
+    // Одинаковая компоновка до начала и во время анимации снятия замка.
+    drawLocked(ctx: CanvasRenderingContext2D, opening = 0, reveal = 0): void {
+        const width = Math.hypot(this._endX - this._startX, this._endY - this._startY);
+        const size = Math.min(width, this.iconHeight ?? width);
+        ctx.save();
+        ctx.globalAlpha *= 1 - reveal;
+        if (this.achievementIcon && size > 0 && typeof Path2D !== 'undefined') {
+            ctx.save();
+            ctx.translate(-size * .055, -size * .055);
+            this.achievementIcon.draw(ctx, '', size);
+            ctx.restore();
+
+            // Контрастная подложка сохраняет читаемость замка при отдалении.
+            ctx.translate(size * .225, size * .225);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * .176, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.scale(size / 108, size / 108);
+            ctx.translate(0, -5);
+        }
+        ctx.translate(0, -18 * reveal);
+        Label.drawLockIcon(ctx, Math.min(1, opening * 3));
+        ctx.restore();
+    }
+
+    static drawLockIcon(ctx: CanvasRenderingContext2D, opening = 0): void {
         const width = 24;
         const bodyHeight = 16;
         const bodyTop = -1;
@@ -5221,12 +5610,17 @@ export class Label {
         ctx.strokeStyle = '#455a64';
         ctx.fillStyle = '#455a64';
 
+        ctx.save();
+        ctx.translate(-shackleRadius, bodyTop + 4);
+        ctx.rotate(-opening * Math.PI / 3);
+        ctx.translate(shackleRadius, -bodyTop - 4);
         ctx.beginPath();
         ctx.arc(0, bodyTop, shackleRadius, Math.PI, 0, false);
         ctx.lineTo(shackleRadius, bodyTop + 4);
         ctx.moveTo(-shackleRadius, bodyTop);
         ctx.lineTo(-shackleRadius, bodyTop + 4);
         ctx.stroke();
+        ctx.restore();
 
         ctx.fillRect(-width / 2, bodyTop + 3, width, bodyHeight);
         ctx.strokeRect(-width / 2, bodyTop + 3, width, bodyHeight);

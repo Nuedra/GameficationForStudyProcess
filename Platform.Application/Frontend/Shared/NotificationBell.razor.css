@@ -1,0 +1,94 @@
+.bell, .close-inbox {
+    display: grid;
+    place-items: center;
+    position: relative;
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    color: #475569;
+}
+
+.bell:hover, .bell:has(+ .inbox:popover-open), .close-inbox:hover {
+    background: #e4ecf8;
+    color: #1d59a2;
+}
+
+.counter {
+    position: absolute;
+    top: -1px;
+    right: -3px;
+    min-width: 20px;
+    border: 2px solid #f7f7f7;
+    border-radius: 12px;
+    padding: 0 4px;
+    color: white;
+    background: #cf3047;
+    font: bold 11px/16px Arial, sans-serif;
+}
+
+.inbox {
+    position: fixed;
+    inset: 3.25rem 1.5rem auto auto;
+    margin: 0;
+    padding: 0;
+    width: min(390px, calc(100vw - 24px));
+    border: 1px solid #dfe5ee;
+    border-radius: 15px;
+    background: white;
+    color: #17233c;
+    box-shadow: 0 12px 40px #142c5126, 0 2px 6px #142c5112;
+}
+
+header, .details { display: flex; align-items: center; gap: .6rem; }
+header { padding: .8rem 1rem .8rem 1.15rem; border-bottom: 1px solid #e6ebf1; }
+h2 { font-size: 1.1rem; font-weight: 600; margin: 0; }
+.unread-count { color: #245c9e; font-size: .75rem; }
+.close-inbox { margin-left: auto; width: 30px; height: 30px; font-size: .75rem; }
+.message { padding: 2rem 1rem; font-size: .9rem; color: #516178; text-align: center; }
+
+ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-height: min(470px, calc(100dvh - 9rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+li + li { border-top: 1px solid #e9eef5; }
+.notice {
+    display: flex;
+    align-items: flex-start;
+    gap: .8rem;
+    width: 100%;
+    padding: .95rem 1.1rem;
+    text-align: left;
+    background: white;
+    color: inherit;
+    border: 0;
+    outline-offset: -3px;
+}
+
+.notice.unread { background: #f3f8ff; }
+.notice:hover, .notice:focus-visible { background: #e9f2ff; }
+.notice-body { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; gap: .22rem; }
+strong { font-size: .95rem; line-height: 1.35; }
+.subject { font-size: .83rem; color: #506078; line-height: 1.35; }
+.details { margin-top: .2rem; font-size: .74rem; color: #61728a; }
+.dot { margin-top: .4rem; width: 8px; height: 8px; border-radius: 50%; background: #266cd9; }
+.medal { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; }
+.rarity { border-radius: 6px; padding: 2px 7px; font-weight: 600; }
+.Common { color: #475569; background: #e5ebf2; }
+.Rare { color: #1259aa; background: #dcedff; }
+.Epic { color: #7232a8; background: #f0e2ff; }
+.Legendary { color: #914e05; background: #ffedc1; }
+
+@media (max-width: 640.98px) {
+    .inbox { inset: 7rem 12px auto auto; }
+    ul { max-height: calc(100dvh - 12rem); }
+    .unread-count { display: none; }
+}

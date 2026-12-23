@@ -1,0 +1,150 @@
+@implements IDisposable
+@inject StudentNotificationService Notifications
+@inject NavigationManager Navigation
+@inject ILogger<NotificationBell> Logger
+
+<button type="button" class="bell" popovertarget="student-notifications"
+        aria-label="@BellLabel" title="@BellLabel" @onclick="ReloadAsync">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18.5 10a6.5 6.5 0 0 0-13 0c0 3.8-1 5.3-2.2 6.8a.8.8 0 0 0 .7 1.3h16a.8.8 0 0 0 .7-1.3c-1.2-1.5-2.2-3-2.2-6.8Z"/>
+        <path d="M10 21a3.3 3.3 0 0 0 4 0M12 2v1.5"/>
+    </svg>
+    @if (_unread > 0)
+    {
+        <span class="counter" aria-hidden="true">@(_unread > 99 ? "99+" : _unread.ToString())</span>
+    }
+</button>
+
+<section id="student-notifications" class="inbox" popover="auto" aria-labelledby="inbox-heading">
+    <header>
+        <h2 id="inbox-heading">Уведомления</h2>
+        @if (_unread > 0)
+        {
+            <span class="unread-count">Непрочитанные · @_unread</span>
+        }
+        <button type="button" class="close-inbox" popovertarget="student-notifications"
+                popovertargetaction="hide" aria-label="Закрыть уведомления">
+            <span class="oi oi-x" aria-hidden="true"></span>
+        </button>
+    </header>
+    @if (_error is not null)
+    {
+        <div class="message" role="alert">
+            @_error
+            <button type="button" class="btn btn-link btn-sm" @onclick="ReloadAsync">Повторить</button>
+        </div>
+    }
+    else if (_items is null || _items.Count == 0)
+    {
+        <div class="message">@(_items is null ? "Загрузка…" : "Здесь появятся ваши новые достижения.")</div>
+    }
+    else
+    {
+        <ul>
+            @foreach (var item in _items)
+            {
+                <li @key="item.AwardId">
+                    <button type="button" class="notice @(item.IsRead ? "" : "unread")"
+                            popovertarget="student-notifications" popovertargetaction="hide"
+                            @onclick="() => OpenAsync(item)">
+                        <span class="medal @item.Rarity" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"
+                                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M7 3h10v6a5 5 0 0 1-10 0V3ZM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 14v4m-4 3h8l-1-3H9l-1 3Z"/>
+                            </svg>
+                        </span>
+                        <span class="notice-body">
+                            <strong>@item.Title</strong>
+                            <span class="subject">@item.CourseTitle</span>
+                            <span class="details">
+                                <span class="rarity @item.Rarity">@RarityLabel(item.Rarity)</span>
+                                <time datetime="@item.AwardedAt.ToString("yyyy-MM-dd")">@item.AwardedAt.ToString("dd.MM.yyyy")</time>
+                            </span>
+                        </span>
+                        @if (!item.IsRead)
+                        {
+                            <span class="dot"><span class="visually-hidden">Не прочитано</span></span>
+                        }
+                    </button>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid StudentId { get; set; }
+    private IReadOnlyList<AchievementNotification>? _items;
+    private int _unread;
+    private int _version;
+    private bool _disposed;
+    private string? _error;
+    private string BellLabel => _unread == 0 ? "Уведомления" : $"Уведомления, непрочитанных — {_unread}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        Notifications.Changed += OnChanged;
+        await ReloadAsync();
+    }
+
+    private void OnChanged(Guid studentId)
+    {
+        if (StudentId == studentId && !_disposed)
+            _ = InvokeAsync(ReloadAsync);
+    }
+
+    private async Task ReloadAsync()
+    {
+        var version = ++_version;
+        try
+        {
+            var items = await Notifications.GetAsync(StudentId);
+            if (_disposed || version != _version) return;
+            _items = items;
+            _unread = items.Count(item => !item.IsRead);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || version != _version) return;
+            Logger.LogWarning(ex, "Unable to load achievement notifications");
+            _error = "Не удалось загрузить уведомления.";
+        }
+        StateHasChanged();
+    }
+
+    private async Task OpenAsync(AchievementNotification item)
+    {
+        try
+        {
+            if (!await Notifications.MarkReadAsync(StudentId, item.AwardId))
+            {
+                await ReloadAsync();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Unable to mark the achievement notification as read");
+        }
+
+        var url = $"achievements?courseId={item.CourseId}&year={item.Year}&awardId={item.AwardId}";
+        Navigation.NavigateTo(url, forceLoad: Navigation.Uri == Navigation.ToAbsoluteUri(url).AbsoluteUri);
+    }
+
+    private static string RarityLabel(AchievementRarity rarity) => rarity switch
+    {
+        AchievementRarity.Rare => "Редкое",
+        AchievementRarity.Epic => "Эпическое",
+        AchievementRarity.Legendary => "Легендарное",
+        _ => "Обычное"
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Notifications.Changed -= OnChanged;
+    }
+}

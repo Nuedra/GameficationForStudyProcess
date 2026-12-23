@@ -16,6 +16,10 @@
             <GraphComponent
                 v-if="graphXml"
                 ref="graphComponent"
+                :key="courseId + '-' + year"
+                animate-course
+                show-analysis-controls
+                @award-viewed="onAwardViewed"
                 :xml-data="graphXml"
                 :width="width"
                 :height="height" />
@@ -35,6 +39,7 @@
     import GraphComponent from './GraphComponent.vue';
     import {
         getAchievementGraphXml,
+        markAwardViewed,
         logoutStudent,
         refreshAchievementGraphXml
     } from './achievementGraphApi';
@@ -75,7 +80,20 @@
             };
         },
 
+        watch: {
+            courseId: 'clearGraph',
+            year: 'clearGraph'
+        },
+
         methods: {
+            async onAwardViewed(awardId: string): Promise<void> {
+                try {
+                    await markAwardViewed(this.courseId, this.year, awardId);
+                } catch (error) {
+                    this.handleError(error);
+                }
+            },
+
             async drawGraph(): Promise<void> {
                 await this.loadGraph(() =>
                     getAchievementGraphXml(this.courseId, this.year),
@@ -115,7 +133,10 @@
                 this.errorMessage = '';
 
                 try {
-                    this.graphXml = await loader();
+                    const { courseId, year } = this;
+                    const xml = await loader();
+                    if (courseId !== this.courseId || year !== this.year) return;
+                    this.graphXml = xml;
                     this.$emit(eventName, this.graphXml);
                 } catch (error) {
                     this.handleError(error);

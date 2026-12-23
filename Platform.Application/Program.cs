@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
@@ -70,6 +71,7 @@ try
 
     builder.Services.AddRazorPages();
     builder.Services.AddServerSideBlazor();
+    builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationStateProvider>();
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(options =>
     {
@@ -132,10 +134,10 @@ try
     });
     builder.Services.AddAuthorization();
     builder.Services.AddScoped<PlatformCookieAuthenticationEvents>();
-    builder.Services.AddSingleton<InMemoryAuthenticationTicketStore>();
+    builder.Services.AddSingleton<DatabaseAuthenticationTicketStore>();
     builder.Services
         .AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
-        .Configure<InMemoryAuthenticationTicketStore>((options, ticketStore) =>
+        .Configure<DatabaseAuthenticationTicketStore>((options, ticketStore) =>
             options.SessionStore = ticketStore);
     builder.Services
         .AddOptions<GuidAuthenticationOptions>()
@@ -169,6 +171,7 @@ try
     builder.Services.AddScoped<IUserIdentityService, UserIdentityService>();
     builder.Services.AddScoped<IUserSessionService, UserSessionService>();
     builder.Services.AddScoped<IStudentCourseService, StudentCourseService>();
+    builder.Services.AddSingleton<StudentNotificationService>();
     builder.Services.AddScoped<IStudentLeaderboardService, StudentLeaderboardService>();
     builder.Services.AddScoped<IStudentStatisticsService, StudentStatisticsService>();
     builder.Services.AddScoped<IStaffCourseService, StaffCourseService>();

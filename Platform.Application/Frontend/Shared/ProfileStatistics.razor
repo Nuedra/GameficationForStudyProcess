@@ -1,0 +1,252 @@
+@inject IStudentCourseService StudentCourseService
+@inject IStudentStatisticsService StatisticsService
+
+<section class="statistics-content mt-4" aria-labelledby="statistics-title">
+    <div class="statistics-header mb-3">
+        <h2 class="h4 mb-0" id="statistics-title">Статистика достижений</h2>
+        @if (_courses is { Count: > 0 })
+        {
+            <div class="statistics-course-select d-flex align-items-center gap-2">
+                <label for="statisticsCourseSelect">Курс</label>
+                <select id="statisticsCourseSelect"
+                        class="form-select text-truncate"
+                        value="@SelectedScopeValue"
+                        @onchange="OnScopeChangedAsync">
+                    <option value="all">Все текущие курсы</option>
+                    @foreach (var course in _courses)
+                    {
+                        <option value="@CourseValue(course)">@course.Title (@course.Year)</option>
+                    }
+                </select>
+            </div>
+        }
+    </div>
+
+    @if (_isLoading)
+    {
+        <div class="d-flex justify-content-center align-items-center gap-2 mt-3">
+            <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+            <span class="text-muted">Загрузка...</span>
+        </div>
+    }
+    else if (_coursesError != null)
+    {
+        <div class="alert alert-danger mt-3">
+            @_coursesError
+            <button class="btn btn-outline-danger btn-sm ms-2" @onclick="LoadCoursesAsync">
+                Повторить
+            </button>
+        </div>
+    }
+    else if (_courses == null || _courses.Count == 0)
+    {
+        <div class="alert alert-info mt-3">Текущие курсы не найдены.</div>
+    }
+    else if (_statisticsLoading)
+    {
+        <div class="statistics-results d-flex justify-content-center align-items-center gap-2">
+            <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+            <span class="text-muted">Загрузка статистики...</span>
+        </div>
+    }
+    else if (_statisticsError != null)
+    {
+        <div class="alert alert-danger">
+            @_statisticsError
+            <button class="btn btn-outline-danger btn-sm ms-2" @onclick="LoadStatisticsAsync">
+                Повторить
+            </button>
+        </div>
+    }
+    else if (_statistics != null)
+    {
+        <div class="statistics-grid" aria-live="polite">
+            <div class="statistics-item statistics-total">
+                <div class="statistics-item-label">
+                    <span class="oi oi-badge statistics-total-icon" aria-hidden="true"></span>
+                    Всего получено
+                </div>
+                <div class="statistics-item-value">@_statistics.TotalAchievements</div>
+            </div>
+            @foreach (var rarity in Enum.GetValues<AchievementRarity>())
+            {
+                <div class="statistics-item @RarityClass(rarity)">
+                    <div class="statistics-item-label">
+                        <span class="statistics-swatch" aria-hidden="true"></span>
+                        @RarityLabel(rarity)
+                    </div>
+                    <div class="statistics-item-value">@CountFor(rarity)</div>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid StudentId { get; set; }
+
+    private const string AllCoursesValue = "all";
+
+    private bool _isLoading = true;
+    private IReadOnlyList<CourseDto>? _courses;
+    private StudentStatisticsDto? _statistics;
+    private Guid _selectedCourseId;
+    private int _selectedYear;
+    private bool _statisticsLoading;
+    private string? _coursesError;
+    private string? _statisticsError;
+
+    private string SelectedScopeValue =>
+        _selectedCourseId == Guid.Empty
+            ? AllCoursesValue
+            : $"{_selectedCourseId}:{_selectedYear}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCoursesAsync();
+    }
+
+    private async Task LoadCoursesAsync()
+    {
+        _isLoading = true;
+        _coursesError = null;
+        _statisticsError = null;
+
+        try
+        {
+            _selectedCourseId = Guid.Empty;
+            _selectedYear = 0;
+            _courses = await StudentCourseService.GetCoursesAsync(StudentId);
+        }
+        catch
+        {
+            _coursesError = "Не удалось загрузить список текущих курсов.";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+
+        if (_coursesError == null && _courses is { Count: > 0 })
+            await LoadStatisticsAsync();
+    }
+
+    private async Task OnScopeChangedAsync(ChangeEventArgs eventArgs)
+    {
+        var value = eventArgs.Value?.ToString();
+        if (value == AllCoursesValue)
+        {
+            _selectedCourseId = Guid.Empty;
+            _selectedYear = 0;
+        }
+        else if (TryParseCourseValue(value, out var courseId, out var year))
+        {
+            _selectedCourseId = courseId;
+            _selectedYear = year;
+        }
+        else
+        {
+            return;
+        }
+
+        await LoadStatisticsAsync();
+    }
+
+    private async Task LoadStatisticsAsync()
+    {
+        // The scoped database context can only serve one query at a time.
+        if (_statisticsLoading)
+            return;
+
+        _statisticsLoading = true;
+        try
+        {
+            string requestedScope;
+            do
+            {
+                requestedScope = SelectedScopeValue;
+                await LoadSelectedScopeAsync();
+            } while (requestedScope != SelectedScopeValue);
+        }
+        finally
+        {
+            _statisticsLoading = false;
+        }
+    }
+
+    private async Task LoadSelectedScopeAsync()
+    {
+        _statisticsError = null;
+
+        try
+        {
+            var result = _selectedCourseId == Guid.Empty
+                ? await StatisticsService.GetCurrentCoursesStatisticsAsync(StudentId)
+                : await StatisticsService.GetCourseStatisticsAsync(
+                    StudentId,
+                    _selectedCourseId,
+                    _selectedYear);
+
+            if (result.Status == StudentStatisticsQueryStatus.Success)
+            {
+                _statistics = result.Statistics;
+            }
+            else
+            {
+                _statistics = null;
+                _statisticsError = result.Status switch
+                {
+                    StudentStatisticsQueryStatus.CourseNotFound =>
+                        "Выбранный курс не найден.",
+                    StudentStatisticsQueryStatus.AccessDenied =>
+                        "Нет доступа к выбранному курсу.",
+                    _ => "Не удалось загрузить статистику."
+                };
+            }
+        }
+        catch
+        {
+            _statistics = null;
+            _statisticsError = "Не удалось загрузить статистику.";
+        }
+    }
+
+    private int CountFor(AchievementRarity rarity) =>
+        _statistics?.ByRarity.FirstOrDefault(item => item.Rarity == rarity)?.Count ?? 0;
+
+    private static string RarityLabel(AchievementRarity rarity) => rarity switch
+    {
+        AchievementRarity.Common => "Обычные",
+        AchievementRarity.Rare => "Редкие",
+        AchievementRarity.Epic => "Эпические",
+        AchievementRarity.Legendary => "Легендарные",
+        _ => rarity.ToString()
+    };
+
+    private static string RarityClass(AchievementRarity rarity) => rarity switch
+    {
+        AchievementRarity.Common => "statistics-common",
+        AchievementRarity.Rare => "statistics-rare",
+        AchievementRarity.Epic => "statistics-epic",
+        AchievementRarity.Legendary => "statistics-legendary",
+        _ => string.Empty
+    };
+
+    private static string CourseValue(CourseDto course) => $"{course.Id}:{course.Year}";
+
+    private static bool TryParseCourseValue(
+        string? value,
+        out Guid courseId,
+        out int year)
+    {
+        courseId = Guid.Empty;
+        year = 0;
+
+        var colon = value?.IndexOf(':') ?? -1;
+        if (colon <= 0)
+            return false;
+
+        return Guid.TryParse(value![..colon], out courseId) &&
+            int.TryParse(value[(colon + 1)..], out year);
+    }
+}

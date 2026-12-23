@@ -59,6 +59,7 @@ public sealed class AuthController(
         var user = await userSessionService.SignInAsync(
             HttpContext,
             request.Id,
+            request.RememberMe,
             cancellationToken);
         if (user is null)
         {

@@ -2,23 +2,33 @@
     <main class="preview-page">
         <header class="preview-toolbar">
             <div>
-                <h1>Achievement Graph Preview</h1>
+                <h1>Предпросмотр графа</h1>
                 <p>{{ statusText }}</p>
             </div>
             <div class="toolbar-actions">
-                <button
+                <select v-model="exampleIndex" aria-label="Пример графа">
+                    <option v-for="(example, index) in previewExamples" :key="example.title" :value="index">
+                        {{ example.title }}
+                    </option>
+                </select>
+                <button v-if="exampleIndex === 0"
                     type="button"
                     :class="{ active: mode === 'initial' }"
                     @click="showInitial">
                     До обновления
                 </button>
-                <button
+                <button v-if="exampleIndex === 0"
                     type="button"
                     :class="{ active: mode === 'refreshed' }"
                     @click="showRefreshed">
                     После обновления
                 </button>
-                <button type="button" @click="resetViewport">
+                <button v-if="isCoursePreview" type="button" class="active" @click="replay++">Повторить анимации</button>
+                <label v-else-if="!isWavePreview">
+                    <input type="checkbox" v-model="stickyLabels" />
+                    Фиксировать выделение подписи
+                </label>
+                <button v-if="!isCoursePreview" type="button" @click="resetViewport">
                     Сбросить вид
                 </button>
             </div>
@@ -27,9 +37,16 @@
         <section class="graph-stage">
             <GraphComponent
                 ref="graphComponent"
-                :xml-data="graphXml"
-                :width="920"
-                :height="520" />
+                :key="exampleIndex + '-' + replay"
+                :animate-course="isCoursePreview"
+                :show-analysis-controls="exampleIndex === 0 || isWavePreview"
+                :enable-neighbors="!isWavePreview"
+                :dialect-data="example.dialect"
+                celebrate-updates
+                :editable="!isWavePreview && !isCoursePreview"
+                :vertex-click-mode="vertexClickMode"
+                :xml-data="example.xml || graphXml"
+                :width="920" />
         </section>
     </main>
 </template>
@@ -41,6 +58,8 @@
         initialPreviewGraphXml,
         refreshedPreviewGraphXml
     } from './previewGraphXml';
+
+    import { coursePreview, iconPreview, previewExamples, wavePreview } from './previewExamples';
 
     type PreviewMode = 'initial' | 'refreshed';
 
@@ -54,12 +73,32 @@
         data() {
             return {
                 mode: 'initial' as PreviewMode,
+                stickyLabels: false,
+                replay: 0,
+                previewExamples,
+                exampleIndex: location.hash === '#icons' ? previewExamples.indexOf(iconPreview)
+                    : location.hash === '#course' ? previewExamples.indexOf(coursePreview)
+                    : location.hash === '#waves' ? previewExamples.indexOf(wavePreview) : 0,
                 graphXml: initialPreviewGraphXml
             };
         },
 
         computed: {
+            example(): (typeof previewExamples)[number] {
+                return this.previewExamples[this.exampleIndex];
+            },
+            isCoursePreview(): boolean {
+                return this.example.title === coursePreview.title;
+            },
+            isWavePreview(): boolean {
+                return this.example.title === wavePreview.title;
+            },
+            vertexClickMode(): 'toggle' | 'sticky' | 'none' {
+                if (this.isWavePreview || this.isCoursePreview) return 'none';
+                return this.stickyLabels ? 'sticky' : 'toggle';
+            },
             statusText(): string {
+                if (this.example.description) return this.example.description;
                 return this.mode === 'initial'
                     ? 'Старт получен, практика доступна, экзамен закрыт.'
                     : 'Практика получена, экзамен стал доступен.';
@@ -96,7 +135,7 @@
         font-family: Arial, Helvetica, sans-serif;
     }
 
-    button {
+    button, select {
         border: 1px solid #aeb8c8;
         border-radius: 6px;
         background: white;
@@ -147,6 +186,7 @@
     }
 
     .toolbar-actions {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
         gap: 8px;

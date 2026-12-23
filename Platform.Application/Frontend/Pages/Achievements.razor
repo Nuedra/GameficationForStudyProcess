@@ -1,6 +1,7 @@
 @page "/achievements"
 @attribute [Authorize(Roles = "student")]
 @inject IJSRuntime JsRuntime
+@inject NavigationManager Navigation
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IStudentCourseService StudentCourseService
 
@@ -19,7 +20,14 @@ else if (_pageError != null)
 {
     <div class="alert alert-danger mt-3">
         @_pageError
-        <button class="btn btn-outline-danger btn-sm ms-2" @onclick="LoadPageAsync">Повторить</button>
+        @if (_invalidLink)
+        {
+            <a class="btn btn-outline-danger btn-sm ms-2" href="achievements">К моим достижениям</a>
+        }
+        else
+        {
+            <button class="btn btn-outline-danger btn-sm ms-2" @onclick="LoadPageAsync">Повторить</button>
+        }
     </div>
 }
 else if (!_isAuthenticated)
@@ -35,43 +43,48 @@ else if (_courses == null || _courses.Count == 0)
 }
 else
 {
-    @if (_courses.Count > 1)
-    {
-        <div class="mb-3" style="max-width: 420px;">
-            <label for="courseSelect" class="form-label">Курс</label>
-            <select id="courseSelect" class="form-select" @onchange="OnCourseChangedAsync">
-                @foreach (var course in _courses)
-                {
-                    <option value="@($"{course.Id}:{course.Year}")">@course.Title</option>
-                }
-            </select>
-        </div>
-    }
-    else
-    {
-        <p class="text-muted mb-3">
-            <span class="oi oi-book me-1" aria-hidden="true"></span>
-            @_courses[0].Title &nbsp;·&nbsp; @_courses[0].Year
-        </p>
-    }
-
-    <div class="achievement-legend mb-3">
-        <div class="legend-item">
-            <span class="legend-dot legend-earned"></span>
-            <span>Заработанная ачивка</span>
-        </div>
-        <div class="legend-item">
-            <span class="legend-dot legend-available"></span>
-            <span>Доступная для получения</span>
-        </div>
-        <div class="legend-item">
-            <span class="legend-dot legend-locked"></span>
-            <span>Недоступная ачивка</span>
+    <section class="achievement-workspace" aria-label="Достижения курса">
+    <div class="achievement-toolbar mb-3">
+        <div class="achievement-legend">
+            @if (_courses.Count > 1)
+            {
+                <div class="achievement-course d-flex align-items-center gap-2">
+                    <label for="courseSelect" class="form-label mb-0">Курс</label>
+                    <select id="courseSelect" class="form-select text-truncate" style="min-width: 0;" value="@($"{_selectedCourseId}:{_selectedYear}")" @onchange="OnCourseChanged">
+                        @foreach (var course in _courses)
+                        {
+                            <option value="@($"{course.Id}:{course.Year}")">@course.Title</option>
+                        }
+                    </select>
+                </div>
+            }
+            else
+            {
+                <p class="achievement-course text-muted mb-0 text-truncate">
+                    <span class="oi oi-book me-1" aria-hidden="true"></span>
+                    @_courses[0].Title &nbsp;·&nbsp; @_courses[0].Year
+                </p>
+            }
+            <div class="achievement-statuses">
+                <div class="legend-item">
+                    <span class="legend-dot legend-earned"></span>
+                    <span>Получено</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-dot legend-available"></span>
+                    <span>Доступно</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-dot legend-locked"></span>
+                    <span>Заблокировано</span>
+                </div>
+            </div>
+            <div id="achievement-display-controls"></div>
         </div>
     </div>
 
-    <div class="d-flex align-items-center gap-2 mb-2">
-        <button class="btn btn-primary btn-sm" @onclick="RefreshGraphAsync" disabled="@_graphLoading">
+    <div class="d-flex flex-wrap align-items-start gap-2">
+        <button class="btn btn-primary btn-sm achievement-graph-refresh" @onclick="RefreshGraphAsync" disabled="@_graphLoading">
             @if (_graphLoading)
             {
                 <span class="spinner-border spinner-border-sm me-1" role="status"></span>
@@ -83,6 +96,7 @@ else
                 <span>Обновить граф</span>
             }
         </button>
+        <div id="achievement-graph-controls" class="achievement-graph-controls"></div>
     </div>
 
     @if (_graphError != null)
@@ -90,15 +104,25 @@ else
         <div class="alert alert-danger py-2">@_graphError</div>
     }
 
-    <div id="@_graphElementId" class="achievement-graph-host"></div>
+    <div id="@_graphElementId" class="achievement-graph-host" data-controls-target="#achievement-graph-controls"
+         data-display-target="#achievement-display-controls" data-student-id="@_studentId"></div>
+    </section>
 }
 
 @code {
+    [SupplyParameterFromQuery] public string? CourseId { get; set; }
+    [SupplyParameterFromQuery] public string? Year { get; set; }
+    [SupplyParameterFromQuery] public string? AwardId { get; set; }
+
+    private bool _invalidLink;
+    private Guid? _awardId;
+    private bool _renderGraph;
     private const string GraphElementId = "achievements-graph-main";
     private readonly string _graphElementId = GraphElementId;
 
     private bool _isLoading = true;
     private bool _isAuthenticated;
+    private Guid _studentId;
     private IReadOnlyList<CourseDto>? _courses;
     private Guid _selectedCourseId;
     private int _selectedYear;
@@ -106,11 +130,53 @@ else
     private string? _graphError;
     private string? _pageError;
 
+    protected override void OnParametersSet()
+    {
+        if (_courses is { Count: > 0 }) SelectCourse();
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (firstRender)
+            await LoadPageAsync();
+        else if (_renderGraph)
+        {
+            _renderGraph = false;
+            await LoadGraphAsync(false);
+        }
+    }
 
-        await LoadPageAsync();
+    private void SelectCourse()
+    {
+        _renderGraph = false;
+        _invalidLink = true;
+        _awardId = null;
+        _pageError = "Некорректная ссылка на достижения.";
+        var selected = _courses![0];
+        if (CourseId != null || Year != null || AwardId != null)
+        {
+            if (!Guid.TryParse(CourseId, out var courseId) || !int.TryParse(Year, out var year))
+                return;
+            if (AwardId != null)
+            {
+                if (!Guid.TryParse(AwardId, out var awardId) || awardId == Guid.Empty)
+                    return;
+                _awardId = awardId;
+            }
+
+            selected = _courses.FirstOrDefault(c => c.Id == courseId && c.Year == year);
+            if (selected is null)
+            {
+                _pageError = "Этот курс недоступен.";
+                return;
+            }
+        }
+
+        _invalidLink = false;
+        _renderGraph = true;
+        _pageError = null;
+        _selectedCourseId = selected.Id;
+        _selectedYear = selected.Year;
     }
 
     private async Task LoadPageAsync()
@@ -129,12 +195,9 @@ else
             }
 
             _isAuthenticated = true;
+            _studentId = studentId;
             _courses = await StudentCourseService.GetCoursesAsync(studentId);
-            if (_courses.Count > 0)
-            {
-                _selectedCourseId = _courses[0].Id;
-                _selectedYear = _courses[0].Year;
-            }
+            if (_courses.Count > 0) SelectCourse();
         }
         catch
         {
@@ -145,12 +208,9 @@ else
             _isLoading = false;
             StateHasChanged();
         }
-
-        if (_isAuthenticated && _pageError == null && _selectedCourseId != Guid.Empty)
-            await LoadGraphAsync(false);
     }
 
-    private async Task OnCourseChangedAsync(ChangeEventArgs e)
+    private void OnCourseChanged(ChangeEventArgs e)
     {
         var val = e.Value?.ToString() ?? "";
         var colon = val.IndexOf(':');
@@ -158,9 +218,7 @@ else
             && Guid.TryParse(val[..colon], out var courseId)
             && int.TryParse(val[(colon + 1)..], out var year))
         {
-            _selectedCourseId = courseId;
-            _selectedYear = year;
-            await LoadGraphAsync(false);
+            Navigation.NavigateTo($"achievements?courseId={courseId}&year={year}");
         }
     }
 
@@ -183,7 +241,7 @@ else
                 ? "achievementGraphHost.renderRefresh"
                 : "achievementGraphHost.render";
             var error = await JsRuntime.InvokeAsync<string>(
-                jsFunc, _graphElementId, _selectedCourseId, _selectedYear);
+                jsFunc, _graphElementId, _selectedCourseId, _selectedYear, null, null, useRefresh ? null : _awardId);
             _graphError = string.IsNullOrWhiteSpace(error) ? null : error;
         }
         catch

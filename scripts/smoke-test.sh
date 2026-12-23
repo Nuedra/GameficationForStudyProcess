@@ -66,6 +66,23 @@ expect_status() {
         fail "expected HTTP $expected_status, got $actual_status"
 }
 
+# Send both requests with the same session, keeping the successful body for assertions.
+expect_concurrent_statuses() {
+    local other_expected="$1"
+    shift
+    local first_pid first_status second_status
+    (response_body="$temporary_directory/first-body"; request "$@") > "$temporary_directory/first-status" &
+    first_pid=$!
+    second_status="$(request "$@")"
+    wait "$first_pid"
+    first_status="$(cat "$temporary_directory/first-status")"
+    if [[ "$first_status" == 200 && "$second_status" == "$other_expected" ]]; then
+        cp "$temporary_directory/first-body" "$response_body"
+    elif [[ "$second_status" != 200 || "$first_status" != "$other_expected" ]]; then
+        fail "expected HTTP 200 and $other_expected, got $first_status and $second_status"
+    fi
+}
+
 expect_body_contains() {
     local expected_text="$1"
     grep -Fq "$expected_text" "$response_body" ||
@@ -258,7 +275,7 @@ expect_status 200 \
 expect_body_contains "$student_id"
 expect_body_contains "$second_student_id"
 
-expect_status 200 \
+expect_concurrent_statuses 404 \
     --cookie "$teacher_cookie" \
     --header "X-CSRF-TOKEN: $teacher_csrf_token" \
     --request DELETE \
@@ -274,7 +291,7 @@ expect_status 200 \
     --data "{\"id\":\"$student_id\"}" \
     "$base_url/api/auth/login"
 student_csrf_token="$(get_csrf_token "$student_cookie")"
-expect_status 200 \
+expect_concurrent_statuses 200 \
     --cookie "$student_cookie" \
     --header "Accept: application/xml" \
     --header "X-CSRF-TOKEN: $student_csrf_token" \

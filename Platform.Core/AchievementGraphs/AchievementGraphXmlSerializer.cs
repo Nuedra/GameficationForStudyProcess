@@ -20,16 +20,17 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         if (root is null || root.Name.LocalName != "graph")
             throw new AchievementGraphXmlException("Achievement graph XML must contain a graph root element.");
 
-        var statesById = nodeStates.ToDictionary(
-            item => item.AchievementId,
-            item => item.Status);
+        var statesById = nodeStates.ToDictionary(item => item.AchievementId);
+        AchievementGraphLayout.Complete(root, nodeStates);
 
         var nodeStatusesByXmlId = new Dictionary<string, AchievementGraphStatus>(StringComparer.Ordinal);
 
         foreach (var node in root.Elements("node"))
         {
-            var status = ResolveNodeStatus(node, statesById);
-            SetStatus(node, status);
+            var state = AchievementGraphLayout.GetAchievementId(node) is Guid id ? statesById.GetValueOrDefault(id) : null;
+            var status = state?.Status ?? AchievementGraphStatus.Locked;
+            SetStatus(node, status, state);
+            SetTooltip(node, state);
 
             var xmlId = node.Attribute("id")?.Value;
             if (!string.IsNullOrWhiteSpace(xmlId))
@@ -70,35 +71,34 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         }
     }
 
-    private static AchievementGraphStatus ResolveNodeStatus(
-        XElement node,
-        IReadOnlyDictionary<Guid, AchievementGraphStatus> statesById)
+    private static void SetTooltip(XElement node, AchievementGraphNodeState? state)
     {
-        var achievementId = GetAchievementId(node);
-        if (achievementId.HasValue && statesById.TryGetValue(achievementId.Value, out var statusById))
-            return statusById;
-
-        return AchievementGraphStatus.Locked;
-    }
-
-    private static Guid? GetAchievementId(XElement node)
-    {
-        foreach (var attributeName in new[]
-                 {
-                     "achievementId",
-                     "AchievementId",
-                     "achievement-id",
-                     "data-achievement-id",
-                     "achivementId",
-                     "AchivementId"
-                 })
+        if (state is null || state.Status == AchievementGraphStatus.Locked)
         {
-            var value = node.Attribute(attributeName)?.Value;
-            if (Guid.TryParse(value, out var achievementId))
-                return achievementId;
+            // У отсутствующих в курсе вершин скрываем также название и значок шаблона.
+            if (state is null)
+            {
+                node.Attribute("icon")?.Remove();
+                node.Elements("icon").Remove();
+            }
+            foreach (var name in new[] { "label", "info", "description", "condition", "rarity" })
+            {
+                node.Attribute(name)?.Remove();
+                node.Elements(name).Remove();
+            }
+            if (!string.IsNullOrWhiteSpace(state?.Title))
+                node.SetAttributeValue("label", state.Title.Trim());
+            return;
         }
 
-        return null;
+        if (state.Rarity is { } rarity)
+            node.SetAttributeValue("rarity", rarity.ToString().ToLowerInvariant());
+        if (!string.IsNullOrWhiteSpace(state.Title))
+            node.SetAttributeValue("label", state.Title.Trim());
+        if (!string.IsNullOrWhiteSpace(state.Description))
+            node.SetElementValue("description", state.Description.Trim());
+        if (!string.IsNullOrWhiteSpace(state.Condition))
+            node.SetElementValue("condition", state.Condition.Trim());
     }
 
     private static AchievementGraphStatus ResolveEdgeStatus(
@@ -131,7 +131,7 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         return AchievementGraphStatus.Locked;
     }
 
-    private static void SetStatus(XElement element, AchievementGraphStatus status)
+    private static void SetStatus(XElement element, AchievementGraphStatus status, AchievementGraphNodeState? state = null)
     {
         var statusElement = element.Element("status");
         if (statusElement is null)
@@ -146,6 +146,12 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
         }
 
         statusElement.SetAttributeValue("state", ToXmlValue(status));
+        // Общий шаблон может содержать вершины из других курсов.
+        if (state is null && element.Name.LocalName == "node")
+            statusElement.SetAttributeValue("flag", "hidden");
+        var awardId = status == AchievementGraphStatus.Earned ? state?.AwardId : null;
+        statusElement.SetAttributeValue("awardId", awardId);
+        statusElement.SetAttributeValue("pendingAwardId", state?.IsFirstAnimationShown == false ? awardId : null);
     }
 
     private static string ToXmlValue(AchievementGraphStatus status)

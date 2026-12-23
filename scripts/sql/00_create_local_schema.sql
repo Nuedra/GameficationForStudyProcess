@@ -1,6 +1,14 @@
 -- Временная локальная схема до появления настоящей БД LMS.
 -- Это не EF migration: скрипт предназначен только для disposable Docker-базы.
 
+CREATE TABLE IF NOT EXISTS "authentication_tickets" (
+    "Id" uuid PRIMARY KEY,
+    "ProtectedTicket" text NOT NULL,
+    "ExpiresUtc" timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "IX_authentication_tickets_ExpiresUtc"
+    ON "authentication_tickets" ("ExpiresUtc");
+
 CREATE TABLE IF NOT EXISTS "courses" (
     "Id" uuid PRIMARY KEY,
     "Title" text NOT NULL,

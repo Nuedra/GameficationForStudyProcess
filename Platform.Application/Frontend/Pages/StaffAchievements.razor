@@ -791,6 +791,13 @@ else
                 await LoadAuditAsync(false);
                 _message = $"Ачивка отозвана у студента {award.StudentId}.";
             }
+            else if (result.Status == AchievementManagementStatus.AwardNotFound)
+            {
+                _awardToRevoke = null;
+                _awards.RemoveAll(item => item.StudentId == award.StudentId);
+                await LoadAsync();
+                _error ??= AchievementError(result.Status, "Ачивка уже отозвана.");
+            }
             else
             {
                 _error = AchievementError(result.Status, "Не удалось отозвать ачивку у студента.");

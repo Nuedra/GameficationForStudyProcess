@@ -15,6 +15,7 @@ public sealed class UserSessionService(
     public async Task<AuthenticatedUserDto?> SignInAsync(
         HttpContext httpContext,
         Guid userId,
+        bool rememberMe = false,
         CancellationToken cancellationToken = default)
     {
         var user = await userIdentityService.ResolveByIdAsync(userId, cancellationToken);
@@ -23,7 +24,7 @@ public sealed class UserSessionService(
 
         var sessionId = Guid.NewGuid();
         var issuedUtc = timeProvider.GetUtcNow();
-        var expiresUtc = issuedUtc.AddHours(8);
+        var expiresUtc = rememberMe ? issuedUtc.AddDays(30) : issuedUtc.AddHours(8);
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
@@ -42,7 +43,8 @@ public sealed class UserSessionService(
             principal,
             new AuthenticationProperties
             {
-                IsPersistent = false,
+                IsPersistent = rememberMe,
+                AllowRefresh = !rememberMe,
                 IssuedUtc = issuedUtc,
                 ExpiresUtc = expiresUtc
             });
