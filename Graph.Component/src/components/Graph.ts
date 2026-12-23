@@ -4,6 +4,7 @@
     drawNodeStatusAnimation, drawNodeNeighborhoodAnimation, UnlockTransition, drawEdgePulse
 } from './GraphEffects';
 import { getAchievementIcon, type AchievementIconId } from './achievementIcons';
+import { canvasViewport } from './canvasViewport';
 import { TreeEntrance } from './TreeEntrance';
 import { completedBranch, GraphWave } from './GraphWave';
 import { AchievementIconLabel } from './achievementIconLabel';
@@ -500,7 +501,7 @@ export class Graph {
     private keepGraphInView(deltaX = 0, deltaY = 0): void {
         const bounds = this.getNodesBounds();
         if (!bounds || !this._canvas) return;
-        const { width, height } = this._canvas;
+        const { width, height } = canvasViewport(this._canvas);
         // По горизонтали оставляем возможность свободно двигать ветки.
         const insetX = Math.min(48, width / 2);
         this._offsetX = Math.max(insetX - bounds.maxX * this._scale,
@@ -538,9 +539,10 @@ export class Graph {
     centerOnNode(node: Node): void {
         const bounds = this.getNodeBounds(node);
         if (!this._canvas || !bounds || this.isItemHidden(node)) return;
-        this._scale = Math.min(1, this._canvas.height / 220);
-        this._offsetX = this._canvas.width / 2 - (bounds.minX + bounds.maxX) / 2 * this._scale;
-        this._offsetY = this._canvas.height / 2 - (bounds.minY + bounds.maxY) / 2 * this._scale;
+        const { width, height } = canvasViewport(this._canvas);
+        this._scale = Math.min(1, height / 220);
+        this._offsetX = width / 2 - (bounds.minX + bounds.maxX) / 2 * this._scale;
+        this._offsetY = height / 2 - (bounds.minY + bounds.maxY) / 2 * this._scale;
         this.requestRedraw();
     }
 
@@ -550,8 +552,9 @@ export class Graph {
         const bounds = this.getNodesBounds();
         if (!bounds) return;
 
-        const width = viewportWidth || this._canvas.width;
-        const height = viewportHeight || this._canvas.height;
+        const viewport = canvasViewport(this._canvas);
+        const width = viewportWidth || viewport.width;
+        const height = viewportHeight || viewport.height;
         const contentWidth = Math.max(bounds.maxX - bounds.minX + padding * 2, 1);
         const contentHeight = Math.max(bounds.maxY - bounds.minY + padding * 2, 1);
         const fitScale = Math.min(1, width / contentWidth, height / contentHeight);
@@ -571,7 +574,11 @@ export class Graph {
         this.restoreCamera(camera);
     }
 
-    getCamera(width = this._canvas?.width, height = this._canvas?.height): GraphCamera | undefined {
+    getCamera(width?: number, height?: number): GraphCamera | undefined {
+        if (!this._canvas) return;
+        const viewport = canvasViewport(this._canvas);
+        width ??= viewport.width;
+        height ??= viewport.height;
         if (!width || !height) return;
         return { ...this.screenToGraph(width / 2, height / 2), zoom: this._scale / this.fitScale };
     }
@@ -579,7 +586,7 @@ export class Graph {
     restoreCamera(camera?: GraphCamera): void {
         if (!this._canvas || !camera || !Number.isFinite(camera.x) || !Number.isFinite(camera.y) ||
             !Number.isFinite(camera.zoom) || camera.zoom <= 0) return;
-        const { width, height } = this._canvas;
+        const { width, height } = canvasViewport(this._canvas);
         this._scale = Math.min(this.maxScale, Math.max(this.minScale, this.fitScale * camera.zoom));
         this._offsetX = width / 2 - camera.x * this._scale;
         this._offsetY = height / 2 - camera.y * this._scale;
@@ -745,7 +752,9 @@ export class Graph {
     }
 
     applyViewport(ctx: CanvasRenderingContext2D): void {
-        ctx.setTransform(this._scale, 0, 0, this._scale, this._offsetX, this._offsetY);
+        const { scaleX, scaleY } = canvasViewport(ctx.canvas);
+        ctx.setTransform(this._scale * scaleX, 0, 0, this._scale * scaleY,
+            this._offsetX * scaleX, this._offsetY * scaleY);
     }
 
     dispose(): void {

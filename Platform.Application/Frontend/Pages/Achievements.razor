@@ -36,41 +36,44 @@ else if (_courses == null || _courses.Count == 0)
 }
 else
 {
-    @if (_courses.Count > 1)
-    {
-        <div class="mb-3" style="max-width: 420px;">
-            <label for="courseSelect" class="form-label">Курс</label>
-            <select id="courseSelect" class="form-select" value="@($"{_selectedCourseId}:{_selectedYear}")" @onchange="OnCourseChanged">
-                @foreach (var course in _courses)
-                {
-                    <option value="@($"{course.Id}:{course.Year}")">@course.Title</option>
-                }
-            </select>
-        </div>
-    }
-    else
-    {
-        <p class="text-muted mb-3">
-            <span class="oi oi-book me-1" aria-hidden="true"></span>
-            @_courses[0].Title &nbsp;·&nbsp; @_courses[0].Year
-        </p>
-    }
-
     <section class="achievement-workspace" aria-label="Достижения курса">
-    <div class="achievement-legend mb-3">
-        <div class="legend-item">
-            <span class="legend-dot legend-earned"></span>
-            <span>Получено</span>
+    <div class="achievement-toolbar mb-3">
+        <div class="achievement-legend">
+            @if (_courses.Count > 1)
+            {
+                <div class="achievement-course d-flex align-items-center gap-2">
+                    <label for="courseSelect" class="form-label mb-0">Курс</label>
+                    <select id="courseSelect" class="form-select text-truncate" style="min-width: 0;" value="@($"{_selectedCourseId}:{_selectedYear}")" @onchange="OnCourseChanged">
+                        @foreach (var course in _courses)
+                        {
+                            <option value="@($"{course.Id}:{course.Year}")">@course.Title</option>
+                        }
+                    </select>
+                </div>
+            }
+            else
+            {
+                <p class="achievement-course text-muted mb-0 text-truncate">
+                    <span class="oi oi-book me-1" aria-hidden="true"></span>
+                    @_courses[0].Title &nbsp;·&nbsp; @_courses[0].Year
+                </p>
+            }
+            <div class="achievement-statuses">
+                <div class="legend-item">
+                    <span class="legend-dot legend-earned"></span>
+                    <span>Получено</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-dot legend-available"></span>
+                    <span>Доступно</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-dot legend-locked"></span>
+                    <span>Заблокировано</span>
+                </div>
+            </div>
+            <div id="achievement-display-controls"></div>
         </div>
-        <div class="legend-item">
-            <span class="legend-dot legend-available"></span>
-            <span>Доступно</span>
-        </div>
-        <div class="legend-item">
-            <span class="legend-dot legend-locked"></span>
-            <span>Заблокировано</span>
-        </div>
-        <div id="achievement-display-controls"></div>
     </div>
 
     <div class="d-flex flex-wrap align-items-start gap-2">

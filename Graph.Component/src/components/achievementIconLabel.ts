@@ -1,3 +1,4 @@
+import { canvasViewport } from './canvasViewport';
 import { AchievementIcon, iconFills, iconInk } from './achievementIcons';
 
 const paths = new Map<string, Path2D>();
@@ -56,7 +57,9 @@ export class AchievementIconLabel {
 
     draw(ctx: CanvasRenderingContext2D, text: string, width: number) {
         const height = Math.min(this.height || width, width);
-        const scale = ctx.getTransform().a;
+        const { scaleX, scaleY } = canvasViewport(ctx.canvas);
+        const transform = ctx.getTransform();
+        const scale = Math.hypot(transform.a / scaleX, transform.b / scaleY);
         if (!text || height * scale < 60) {
             drawIcon(ctx, this.icon, height * .62, 0);
             return;

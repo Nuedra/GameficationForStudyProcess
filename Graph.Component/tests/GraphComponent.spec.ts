@@ -135,11 +135,77 @@ describe('GraphComponent', () => {
         expect(hasTitle()).toBe(false);
         await wrapper.get('canvas').trigger('mousemove', { clientX: 127, clientY: 130 });
         expect(wrapper.get('[role="tooltip"]').text()).toContain('Старт');
-        vi.spyOn(getLatestCanvasContext(), 'getTransform').mockReturnValue({ a: 2 } as DOMMatrix);
+        vi.spyOn(getLatestCanvasContext(), 'getTransform').mockReturnValue({ a: 2, b: 0 } as DOMMatrix);
         (wrapper.vm as any).graph.requestRedraw();
         runAnimationFrames();
         expect(hasTitle()).toBe(true);
         wrapper.unmount();
+    });
+
+    it('renders at Retina resolution without changing the camera, labels or pointer targets', async () => {
+        vi.stubGlobal('devicePixelRatio', 2);
+        mockIcons();
+        const wrapper = await mountGraph(achievementGraphXml.replace('label="Старт"', 'label="Старт" icon="lab-start"'),
+            { showViewportControls: true });
+        const vm = wrapper.vm as any;
+        const canvas = wrapper.get('canvas');
+        const ctx = getLatestCanvasContext();
+        expect(canvas.element.width).toBe(840);
+        expect(canvas.element.height).toBe(520);
+        expect(canvas.element.getBoundingClientRect()).toMatchObject({ width: 420, height: 260 });
+        expect(ctx.calls).toContainEqual({ name: 'clearRect', args: [0, 0, 840, 520] });
+        expect(ctx.calls).toContainEqual({ name: 'setTransform', args: [2, 0, 0, 2, 94, 100] });
+        expect(vm.graph.getCamera()).toEqual({ x: 163, y: 80, zoom: 1 });
+        await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
+        expect(wrapper.get('[role="tooltip"]').text()).toContain('Старт');
+
+        const transform = vi.spyOn(ctx, 'getTransform').mockReturnValue({ a: 2, b: 0 } as DOMMatrix);
+        ctx.calls.length = 0;
+        runAnimationFrames();
+        const hasTitle = () => ctx.calls.some(c => c.name === 'fillText' && c.args[0] === 'Старт');
+        expect(hasTitle()).toBe(false);
+        transform.mockReturnValue({ a: 2.5, b: 0 } as DOMMatrix);
+        await wrapper.get('[aria-label="Увеличить"]').trigger('click');
+        runAnimationFrames();
+        expect(hasTitle()).toBe(true);
+        expect(vm.graph.getCamera()).toEqual({ x: 163, y: 80, zoom: 1.25 });
+        await wrapper.setProps({ width: 600, height: 340 });
+        expect(canvas.element.width).toBe(1200);
+        expect(vm.graph.getCamera()).toEqual({ x: 163, y: 80, zoom: 1.25 });
+        wrapper.unmount();
+    });
+
+    it('redraws on a density change alone and handles rounding at fractional display scales', async () => {
+        const queries: EventTarget[] = [];
+        vi.stubGlobal('devicePixelRatio', 1);
+        vi.stubGlobal('matchMedia', (media: string) => {
+            const query = new EventTarget();
+            if (media.includes('resolution')) queries.push(query);
+            return query;
+        });
+        const wrapper = await mountGraph(achievementGraphXml, { width: 421, height: 261, showViewportControls: true });
+        const vm = wrapper.vm as any;
+        vm.zoomFromCenter(1.25);
+        vm.graph.panBy(25, 0);
+        const camera = vm.graph.getCamera();
+        const canvas = wrapper.get('canvas').element;
+        vi.stubGlobal('devicePixelRatio', 1.5);
+        queries[0].dispatchEvent(new Event('change'));
+        runAnimationFrames();
+        expect(canvas.width).toBe(632);
+        expect(canvas.height).toBe(392);
+        expect(vm.graph.getCamera()).toEqual(camera);
+        const transforms = getLatestCanvasContext().calls.filter(call => call.name === 'setTransform');
+        const [sx, , , sy] = transforms[transforms.length - 1].args;
+        expect(sx).toBeCloseTo(1.25 * 632 / 421, 6);
+        expect(sy).toBeCloseTo(1.25 * 392 / 261, 6);
+        vi.stubGlobal('devicePixelRatio', 2);
+        queries[1].dispatchEvent(new Event('change'));
+        expect(canvas.width).toBe(842);
+        expect(vm.graph.getCamera()).toEqual(camera);
+        wrapper.unmount();
+        queries[2].dispatchEvent(new Event('change'));
+        expect(queries).toHaveLength(3);
     });
 
     it('creates graph objects from XML and applies achievement status styles', async () => {

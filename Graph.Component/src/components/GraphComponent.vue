@@ -67,6 +67,7 @@
     import { defineComponent, markRaw, ref, PropType } from 'vue';
     import * as Graph from './Graph';
     import { getAchievementIcon } from './achievementIcons';
+    import { canvasViewport, sizeCanvas } from './canvasViewport';
     import { AwardBurst, type EffectCenter } from './GraphEffects';
     import GraphViewportControls from './GraphViewportControls.vue';
     import CourseCelebration from './CourseCelebration.vue';
@@ -157,6 +158,7 @@
                 awardDuration: AwardBurst.duration,
                 viewportScale: 1,
                 resizeObserver: null as ResizeObserver | null,
+                densityQuery: null as MediaQueryList | null,
                 dialect: null as Dialect.Dialect | null,
                 neighborhoodDialect: null as NeighborhoodDialectConfig | null,
                 analysisMode: 'normal' as AnalysisMode,
@@ -192,6 +194,7 @@
 
         mounted() {
             this.containerRef = this.$el as HTMLElement;
+            this.watchPixelDensity();
             if (this.cameraKey) window.addEventListener('pagehide', this.flushCamera);
             if (this.dialectData) this.setDialect(this.dialectData);
             this.prepareEmptyCanvas();
@@ -210,6 +213,7 @@
             this.flushCamera();
             window.removeEventListener('pagehide', this.flushCamera);
             this.resizeObserver?.disconnect();
+            this.densityQuery?.removeEventListener?.('change', this.onPixelDensityChange);
             document.removeEventListener('fullscreenchange', this.onFullscreenChange);
             document.removeEventListener('keydown', this.onFullscreenKey, true);
             this.graph?.dispose();
@@ -525,14 +529,16 @@
 
                 this.tooltip = null;
                 this.graph.finishEntrance();
-                this.graph.fitViewportToNodes(canvas.width, canvas.height);
+                this.graph.fitViewportToNodes();
                 this.viewportScale = this.graph.viewportScale;
                 this.scheduleCameraSave();
             },
 
             zoomFromCenter(factor: number): void {
                 const canvas = this.graphCanvas;
-                if (canvas) this.zoomAt(canvas.width / 2, canvas.height / 2, factor);
+                if (!canvas) return;
+                const { width, height } = canvasViewport(canvas);
+                this.zoomAt(width / 2, height / 2, factor);
             },
 
             zoomAt(x: number, y: number, factor: number): void {
@@ -566,7 +572,7 @@
 
             scrollGraph(event: WheelEvent): void {
                 if (!this.graph || !event.deltaY) return;
-                const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.graphCanvas!.height
+                const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvasViewport(this.graphCanvas!).height
                     : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
                 const moved = this.panGraph(0, -event.deltaY * unit);
                 if (moved || this.fullscreen) event.preventDefault();
@@ -656,20 +662,33 @@
                 await this.initializeGraphFromXml(newXmlData, true);
             },
 
+            watchPixelDensity(): void {
+                // При переносе окна между мониторами размер самого контейнера может не измениться.
+                const query = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+                this.densityQuery = query ? markRaw(query) : null;
+                query?.addEventListener?.('change', this.onPixelDensityChange, { once: true });
+            },
+
+            onPixelDensityChange(): void {
+                this.watchPixelDensity();
+                this.handleCanvasSizeChange();
+            },
+
             // Обработчик изменения размеров
             handleCanvasSizeChange(): void {
                 const canvas = this.graphCanvas;
                 if (!canvas || !this.graph || this.view !== 'tree') return;
 
-                const width = canvas.width;
-                const height = canvas.height;
+                const { width, height } = canvasViewport(canvas);
                 const newWidth = this.getCurrentCanvasWidth();
                 const newHeight = this.getCurrentCanvasHeight();
-                if (width === newWidth && height === newHeight) return;
+                if (!sizeCanvas(canvas, newWidth, newHeight)) return;
+                if (width === newWidth && height === newHeight) {
+                    this.graph.requestRedraw();
+                    return;
+                }
 
                 this.tooltip = null;
-                canvas.width = newWidth;
-                canvas.height = newHeight;
                 if (this.showViewportControls) {
                     this.graph.resizeViewport(width, height);
                     this.viewportScale = this.graph.viewportScale;
@@ -967,7 +986,7 @@
                     const rect = canvas.getBoundingClientRect();
                     if (center) this.$nextTick(() => this.positionTooltip(rect.left + center.x, rect.top + center.y));
                 };
-                this.graph.fitViewportToNodes(canvas.width, canvas.height);
+                this.graph.fitViewportToNodes();
                 const target = this.graph.getNode(this.focusId);
                 if (target && this.analysisMode === 'normal') {
                     this.graph.centerOnNode(target);
@@ -984,8 +1003,7 @@
                 const canvas = this.graphCanvas;
                 if (!canvas) return;
 
-                canvas.width = this.getCurrentCanvasWidth();
-                canvas.height = this.getCurrentCanvasHeight();
+                sizeCanvas(canvas, this.getCurrentCanvasWidth(), this.getCurrentCanvasHeight());
             },
 
             resetInteractiveState(): void {
@@ -1867,6 +1885,7 @@
     .graph-fullscreen .collection-viewport { flex: 1; min-height: 0; overflow-y: auto; }
     .graph-fullscreen > .display-controls { align-self: flex-end; margin-bottom: 10px; }
     .graph {
+        box-sizing: content-box;
         background: #f5f5f5;
         cursor: default;
         user-select: none;

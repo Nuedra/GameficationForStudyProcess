@@ -98,7 +98,7 @@ function createCanvasContext(): TestCanvasContext {
         context[name] = vi.fn(method(context, name));
     });
 
-    context.getTransform = () => ({ a: 1 });
+    context.getTransform = () => ({ a: 1, b: 0 });
     context.createRadialGradient = vi.fn((...args: unknown[]) => {
         record(context, 'createRadialGradient', args);
 
@@ -183,8 +183,8 @@ beforeEach(() => {
     });
 
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function getBoundingClientRect() {
-        const width = this.width || Number(this.getAttribute('width')) || 0;
-        const height = this.height || Number(this.getAttribute('height')) || 0;
+        const width = parseFloat(this.style.width) || this.width;
+        const height = parseFloat(this.style.height) || this.height;
 
         return {
             x: 0,
