@@ -13,6 +13,13 @@ import {
     refreshedAchievementGraphXml
 } from './fixtures/achievementGraphXml';
 
+// Симметрично удлиняем дерево, сохраняя центр базового графа (163, 80).
+const tallTree = achievementGraphXml.replace('</graph>', `
+  <node id="top" type="circle"><geometry x="160" y="-100" radius="20"/></node>
+  <node id="bottom" type="circle"><geometry x="160" y="260" radius="20"/></node>
+  <node id="hidden" type="circle"><geometry x="160" y="5000" radius="20"/><status state="locked" flag="hidden"/></node>
+</graph>`);
+
 async function mountGraph(xml = achievementGraphXml, props: Record<string, unknown> = {}) {
     const wrapper = mount(GraphComponent, {
         attachTo: document.body,
@@ -447,8 +454,9 @@ describe('GraphComponent', () => {
     });
 
     it('scrolls only the graph vertically in wheel units without changing scale or retaining hover', async () => {
-        const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
+        const wrapper = await mountGraph(tallTree, { showViewportControls: true });
         const vm = wrapper.vm as any;
+        vm.zoomFromCenter(2);
         const canvas = wrapper.get('canvas');
         await canvas.trigger('mousemove', { clientX: 127, clientY: 130 });
         const wheel = new WheelEvent('wheel', { deltaX: 12, deltaY: 32, cancelable: true });
@@ -463,8 +471,73 @@ describe('GraphComponent', () => {
         canvas.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -2, deltaMode: WheelEvent.DOM_DELTA_LINE }));
         expect(vm.graph._offsetY).toBe(50);
         canvas.element.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE }));
-        expect(vm.graph._offsetY + 105).toBe(48);
+        expect(vm.graph._offsetY + 280).toBe(260 - 24);
+        canvas.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -10000 }));
+        expect(vm.graph._offsetY - 120).toBe(24);
         expect(wrapper.get('.scale').text()).toBe('100%');
+        wrapper.unmount();
+    });
+
+    it.each([-1, 1])('lets the page scroll past the tree edge in direction %i', async direction => {
+        const wrapper = await mountGraph(tallTree);
+        (wrapper.vm as any).zoomFromCenter(2);
+        const canvas = wrapper.get('canvas').element;
+        const wheel = (deltaY: number) => {
+            const event = new WheelEvent('wheel', { deltaY, cancelable: true });
+            canvas.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+
+        expect(wheel(direction * 1000)).toBe(true);
+        expect(wheel(direction * 20)).toBe(false);
+        expect(wheel(-direction * 20)).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('lets the page scroll over a fitted tree except in fullscreen', async () => {
+        const wrapper = await mountGraph(achievementGraphXml, { showViewportControls: true });
+        const canvas = wrapper.get('canvas').element;
+        const wheel = () => new WheelEvent('wheel', { deltaY: -30, cancelable: true });
+        expect(canvas.dispatchEvent(wheel())).toBe(true);
+        await wrapper.get('[aria-label="На весь экран"]').trigger('click');
+        expect(canvas.dispatchEvent(wheel())).toBe(false);
+        wrapper.unmount();
+    });
+
+    it('keeps a tree centered when it fits with just a few pixels to spare', async () => {
+        const wrapper = await mountGraph(tallTree);
+        const graph = (wrapper.vm as any).graph;
+        graph.zoomAt(210, 130, 1.25);
+        graph.panBy(0, 10000);
+        expect(graph._offsetY - 120 * graph.viewportScale).toBe(5);
+        wrapper.unmount();
+    });
+
+    it('centers a short tree vertically and keeps horizontal dragging independent', async () => {
+        const wrapper = await mountGraph();
+        const graph = (wrapper.vm as any).graph;
+        graph.panBy(35, 10000);
+        expect(graph._offsetX).toBe(82);
+        expect(graph._offsetY).toBe(50);
+        graph.panBy(0, -10000);
+        expect(graph._offsetY).toBe(50);
+        wrapper.unmount();
+    });
+
+    it('clamps a saved camera and keeps the edge gap at different scales and window sizes', async () => {
+        const wrapper = await mountGraph(tallTree, { showViewportControls: true });
+        const graph = (wrapper.vm as any).graph;
+        graph.restoreCamera({ x: 163, y: 5000, zoom: 4 });
+        expect(graph.viewportScale).toBe(2);
+        expect(graph._offsetY + 280 * 2).toBe(260 - 24);
+        graph.panBy(0, 10000);
+        expect(graph._offsetY - 120 * 2).toBe(24);
+        graph.zoomAt(210, 130, 0.5);
+        expect(graph._offsetY - 120).toBe(24);
+        await wrapper.setProps({ height: 520 });
+        expect(graph._offsetY - 120 * graph.viewportScale).toBe(24);
+        graph.zoomAt(210, 260, 0.5);
+        expect(graph.screenToGraph(210, 260).y).toBeCloseTo(80);
         wrapper.unmount();
     });
 
@@ -492,8 +565,9 @@ describe('GraphComponent', () => {
     });
 
     it.each([10, 127, 180])('drags from x=%i without changing reachability, then accepts a click', async clientX => {
-        const wrapper = await mountGraph(achievementGraphXml, { showAnalysisControls: true, enableNeighbors: false });
+        const wrapper = await mountGraph(tallTree, { showAnalysisControls: true, enableNeighbors: false });
         const vm = wrapper.vm as any;
+        vm.zoomFromCenter(2);
         const canvas = wrapper.get('canvas');
         await wrapper.findAll('.graph-modes button')[1].trigger('click');
         await canvas.trigger('click', { clientX: 127, clientY: 130 });

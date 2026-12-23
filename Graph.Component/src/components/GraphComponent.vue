@@ -35,7 +35,7 @@
             <canvas class="graph" ref="graphCanvas" tabindex="0"
                     aria-label="Граф достижений. Колесо прокручивает граф, левая кнопка мыши перемещает его. Плюс и минус меняют масштаб, ноль вписывает граф."
                     :class="{ 'is-panning': panPointer !== null }"
-                    @keydown="onViewportKey" @wheel.prevent="scrollGraph"
+                    @keydown="onViewportKey" @wheel="scrollGraph"
                     @pointerdown="startPan" @pointermove="movePan"
                     @pointerup="endPan" @pointercancel="endPan" @lostpointercapture="endPan"></canvas>
         </div>
@@ -524,19 +524,21 @@
                 else this.zoomFromCenter(key === '-' ? 0.8 : 1.25);
             },
 
-            panGraph(dx: number, dy: number): void {
+            panGraph(dx: number, dy: number): boolean {
                 this.tooltip = null;
                 this.hideContextMenu();
                 this.graph.hovered = null;
-                this.graph.panBy(dx, dy);
-                this.scheduleCameraSave();
+                const moved = this.graph.panBy(dx, dy);
+                if (moved) this.scheduleCameraSave();
+                return moved;
             },
 
             scrollGraph(event: WheelEvent): void {
                 if (!this.graph || !event.deltaY) return;
                 const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.graphCanvas!.height
                     : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
-                this.panGraph(0, -event.deltaY * unit);
+                const moved = this.panGraph(0, -event.deltaY * unit);
+                if (moved || this.fullscreen) event.preventDefault();
             },
 
             startPan(event: PointerEvent): void {

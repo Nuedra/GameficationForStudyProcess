@@ -487,23 +487,31 @@ export class Graph {
         this._ctx = ctx;
     }
 
-    panBy(deltaX: number, deltaY: number): void {
-        this._offsetX += deltaX;
-        this._offsetY += deltaY;
-        this.keepGraphInView();
+    panBy(deltaX: number, deltaY: number): boolean {
+        const previousX = this._offsetX;
+        const previousY = this._offsetY;
+        this.keepGraphInView(deltaX, deltaY);
         this.requestRedraw();
+        return this._offsetX !== previousX || this._offsetY !== previousY;
     }
 
-    private keepGraphInView(): void {
+    private keepGraphInView(deltaX = 0, deltaY = 0): void {
         const bounds = this.getNodesBounds();
         if (!bounds || !this._canvas) return;
-        // Оставляем у края часть дерева, за которую можно потянуть обратно.
-        const limit = (offset: number, min: number, max: number, size: number) => {
-            const inset = Math.min(48, size / 2);
-            return Math.max(inset - max * this._scale, Math.min(offset, size - inset - min * this._scale));
-        };
-        this._offsetX = limit(this._offsetX, bounds.minX, bounds.maxX, this._canvas.width);
-        this._offsetY = limit(this._offsetY, bounds.minY, bounds.maxY, this._canvas.height);
+        const { width, height } = this._canvas;
+        // По горизонтали оставляем возможность свободно двигать ветки.
+        const insetX = Math.min(48, width / 2);
+        this._offsetX = Math.max(insetX - bounds.maxX * this._scale,
+            Math.min(this._offsetX + deltaX, width - insetX - bounds.minX * this._scale));
+
+        // Отступ от крайних вершин задаётся в пикселях экрана при любом масштабе.
+        const gap = Math.min(24, height / 2);
+        const top = gap - bounds.minY * this._scale;
+        const bottom = height - gap - bounds.maxY * this._scale;
+        const treeHeight = (bounds.maxY - bounds.minY) * this._scale;
+        this._offsetY = treeHeight <= height
+            ? (top + bottom) / 2
+            : Math.max(bottom, Math.min(this._offsetY + deltaY, top));
     }
 
     zoomAt(screenX: number, screenY: number, factor: number): void {
