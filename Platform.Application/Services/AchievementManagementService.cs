@@ -315,6 +315,7 @@ public sealed class AchievementManagementService(
                 AchievementManagementStatus.StudentCourseEnrollmentRequired);
         }
 
+        await using var transaction = await dbContext.BeginAwardTransactionAsync(studentId, cancellationToken);
         var alreadyAwarded = await dbContext.StudentAchievements
             .AsNoTracking()
             .AnyAsync(
@@ -332,6 +333,8 @@ public sealed class AchievementManagementService(
                 AchievementAwardAuditReason.ManualGrantAlreadyExists,
                 effectiveAt.UtcDateTime,
                 cancellationToken);
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
             return new AchievementManagementResult(AchievementManagementStatus.AwardAlreadyExists);
         }
 
@@ -350,6 +353,8 @@ public sealed class AchievementManagementService(
                 AchievementAwardAuditReason.ManualGrantPrerequisiteMissing,
                 effectiveAt.UtcDateTime,
                 cancellationToken);
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
             return new AchievementManagementResult(
                 AchievementManagementStatus.AchievementPrerequisiteMissing);
         }
@@ -379,6 +384,8 @@ public sealed class AchievementManagementService(
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueAwardViolation(exception))
         {
@@ -391,6 +398,8 @@ public sealed class AchievementManagementService(
                 AchievementAwardAuditReason.ManualGrantAlreadyExists,
                 now,
                 cancellationToken);
+            if (transaction != null)
+                await transaction.CommitAsync(cancellationToken);
             return new AchievementManagementResult(AchievementManagementStatus.AwardAlreadyExists);
         }
 
@@ -444,6 +453,7 @@ public sealed class AchievementManagementService(
         if (achievement is null)
             return new AchievementManagementResult(AchievementManagementStatus.AchievementNotFound);
 
+        await using var transaction = await dbContext.BeginAwardTransactionAsync(studentId, cancellationToken);
         var award = await dbContext.StudentAchievements.SingleOrDefaultAsync(
             item =>
                 item.AchievementID == achievementId &&
@@ -483,6 +493,8 @@ public sealed class AchievementManagementService(
         if (cascadeAwards.Count > 0)
             dbContext.StudentAchievements.RemoveRange(cascadeAwards);
         await dbContext.SaveChangesAsync(cancellationToken);
+        if (transaction != null)
+            await transaction.CommitAsync(cancellationToken);
         notifications.NotifyChanged(studentId);
 
         logger.LogInformation(

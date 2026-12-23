@@ -3,8 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.Application.Authentication;
 using Platform.Application.Contracts;
 using Platform.Application.Services;
 using Platform.Core.Models;
@@ -80,9 +82,21 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var session = await client.GetFromJsonAsync<AuthenticatedSessionDto>("/api/auth/session", JsonOptions);
         Assert.Equal(TimeSpan.FromHours(hours), session!.ExpiresUtc - session.IssuedUtc);
 
+        using var tab = factory.Services.CreateScope();
+        var db = tab.ServiceProvider.GetRequiredService<AchievementDbContext>();
+        var store = tab.ServiceProvider.GetRequiredService<DatabaseAuthenticationTicketStore>();
+        var key = (await db.AuthenticationTickets.SingleAsync()).Id.ToString("N");
+        var ticket = await store.RetrieveAsync(key);
+        var provider = Assert.IsType<SessionAuthenticationStateProvider>(
+            tab.ServiceProvider.GetRequiredService<AuthenticationStateProvider>());
+        provider.SetAuthenticationState(Task.FromResult(new AuthenticationState(ticket!.Principal)));
+        await store.RemoveAsync(Guid.NewGuid().ToString("N"));
+        Assert.True((await provider.GetAuthenticationStateAsync()).User.Identity!.IsAuthenticated);
+
         await SetCsrfToken(client);
         using var logout = await client.PostAsync("/api/auth/logout", null);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.False((await provider.GetAuthenticationStateAsync()).User.Identity!.IsAuthenticated);
         using var afterLogout = await client.GetAsync("/api/auth/me");
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }
@@ -483,10 +497,16 @@ public sealed class StudentApiTests(StudentApiFactory factory)
     }
 
     [Fact]
-    public async Task AchievementGraph_AdditionalCourse_UsesTemplateCriteriaMapping()
+    public async Task AchievementGraph_AdditionalCourse_KeepsLayoutWhenCriterionChanges()
     {
         using var client = CreateClient();
         await Login(client, StudentApiFactory.StudentId);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AchievementDbContext>();
+        var criterion = await db.AchievementCriterias.SingleAsync(c =>
+            c.AchievementID == StudentApiFactory.AdditionalCourseEarnedAchievementId);
+        criterion.Expression = "passed";
+        await db.SaveChangesAsync();
 
         var response = await client.GetAsync(
             $"/api/student/courses/{StudentApiFactory.AdditionalCourseId}/2026/achievements/graph");
@@ -498,11 +518,52 @@ public sealed class StudentApiTests(StudentApiFactory factory)
         var document = XDocument.Parse(xml);
 
         var earned = document.Root!.Elements("node").Single(n => (string?)n.Attribute("id") == "earned");
+        Assert.Equal(StudentApiFactory.AdditionalCourseEarnedAchievementId, (Guid?)earned.Attribute("AchivementId"));
         Assert.Equal("rare", earned.Attribute("rarity")?.Value);
         Assert.Equal("earned", GetNodeStatus(document, "earned"));
         Assert.Equal("available", GetNodeStatus(document, "available"));
         Assert.Equal("locked", GetNodeStatus(document, "not-from-db"));
         Assert.Equal("available", GetEdgeStatus(document, "edge-earned-available"));
+    }
+
+    [Fact]
+    public async Task AchievementGraph_SharedCriterion_PreservesBothAchievementsAndAward()
+    {
+        factory.ResetDatabase();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AchievementDbContext>();
+        var bonus = await db.Achievements.SingleAsync(a => a.Id == StudentApiFactory.BonusAchievementId);
+        db.AchievementCriterias.Add(new AchievementCriteriaEntity
+        {
+            Id = Guid.NewGuid(), AchievementID = bonus.Id, Achievement = bonus,
+            Expression = "template_achievement_3", IsEnabled = true, Scope = AchievementCriteriaScope.SameMark
+        });
+        await db.SaveChangesAsync();
+
+        var service = scope.ServiceProvider.GetRequiredService<IStudentAchievementGraphService>();
+        var graph = await service.GetGraphXmlAsync(StudentApiFactory.CoursePeerStudentId, StudentApiFactory.CourseId, 2026);
+        Assert.Equal(StudentAchievementGraphQueryStatus.Success, graph.Status);
+        var nodes = XDocument.Parse(graph.Xml!).Root!.Elements("node")
+            .Where(n => (string?)n.Element("status")?.Attribute("flag") != "hidden")
+            .ToDictionary(n => (Guid)n.Attribute("AchivementId")!);
+        Assert.Equal(3, nodes.Count);
+        Assert.Equal("available", (string?)nodes[StudentApiFactory.LockedAchievementId].Attribute("id"));
+        Assert.Equal(bonus.Title, (string?)nodes[bonus.Id].Attribute("label"));
+        var award = await db.StudentAchievements.SingleAsync(a =>
+            a.StudentID == StudentApiFactory.CoursePeerStudentId && a.AchievementID == bonus.Id);
+        Assert.Equal(award.Id, (Guid?)nodes[bonus.Id].Element("status")?.Attribute("awardId"));
+    }
+
+    [Theory]
+    [InlineData("courseId=invalid&year=2026")]
+    [InlineData("year=invalid")]
+    [InlineData("awardId=invalid")]
+    public async Task AchievementsPage_InvalidQuery_DoesNotFailRendering(string query)
+    {
+        using var client = CreateClient();
+        await Login(client, StudentApiFactory.StudentId);
+        using var response = await client.GetAsync($"/achievements?{query}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]

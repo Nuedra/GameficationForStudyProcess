@@ -21,12 +21,13 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
             throw new AchievementGraphXmlException("Achievement graph XML must contain a graph root element.");
 
         var statesById = nodeStates.ToDictionary(item => item.AchievementId);
+        AchievementGraphLayout.Complete(root, nodeStates);
 
         var nodeStatusesByXmlId = new Dictionary<string, AchievementGraphStatus>(StringComparer.Ordinal);
 
         foreach (var node in root.Elements("node"))
         {
-            var state = GetAchievementId(node) is Guid id ? statesById.GetValueOrDefault(id) : null;
+            var state = AchievementGraphLayout.GetAchievementId(node) is Guid id ? statesById.GetValueOrDefault(id) : null;
             var status = state?.Status ?? AchievementGraphStatus.Locked;
             SetStatus(node, status, state);
             SetTooltip(node, state);
@@ -98,26 +99,6 @@ public sealed class AchievementGraphXmlSerializer : IAchievementGraphXmlSerializ
             node.SetElementValue("description", state.Description.Trim());
         if (!string.IsNullOrWhiteSpace(state.Condition))
             node.SetElementValue("condition", state.Condition.Trim());
-    }
-
-    private static Guid? GetAchievementId(XElement node)
-    {
-        foreach (var attributeName in new[]
-                 {
-                     "achievementId",
-                     "AchievementId",
-                     "achievement-id",
-                     "data-achievement-id",
-                     "achivementId",
-                     "AchivementId"
-                 })
-        {
-            var value = node.Attribute(attributeName)?.Value;
-            if (Guid.TryParse(value, out var achievementId))
-                return achievementId;
-        }
-
-        return null;
     }
 
     private static AchievementGraphStatus ResolveEdgeStatus(

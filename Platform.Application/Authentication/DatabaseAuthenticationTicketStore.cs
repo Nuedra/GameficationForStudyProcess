@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -11,6 +12,8 @@ public sealed class DatabaseAuthenticationTicketStore(
     IDataProtectionProvider protection,
     TimeProvider clock) : ITicketStore
 {
+    internal event Action<string>? TicketRemoved;
+
     private readonly TicketDataFormat _format = new(
         protection.CreateProtector("Platform.Authentication.ServerTicket.v1"));
 
@@ -47,12 +50,21 @@ public sealed class DatabaseAuthenticationTicketStore(
             .Select(t => t.ProtectedTicket)
             .SingleOrDefaultAsync();
         var ticket = data == null ? null : _format.Unprotect(data, key);
-        return ticket?.Properties.ExpiresUtc > now ? ticket : null;
+        if (ticket?.Properties.ExpiresUtc is not { } expiry || expiry <= now)
+            return null;
+
+        if (ticket.Principal.Identity is ClaimsIdentity identity && !identity.HasClaim(PlatformClaimTypes.TicketKey, key))
+            identity.AddClaim(new Claim(PlatformClaimTypes.TicketKey, key));
+        return ticket;
     }
 
     public Task RenewAsync(string key, AuthenticationTicket ticket) => UpdateAsync(key, ticket);
 
-    public Task RemoveAsync(string key) => UpdateAsync(key, null);
+    public async Task RemoveAsync(string key)
+    {
+        await UpdateAsync(key, null);
+        TicketRemoved?.Invoke(key);
+    }
 
     private async Task UpdateAsync(string key, AuthenticationTicket? ticket)
     {

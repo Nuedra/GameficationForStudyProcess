@@ -34,25 +34,25 @@
     <!-- ============================================================ -->
 
     <!-- Прогрессия (центральный путь) -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-1" AchivementId="00000000-0000-0000-0000-000000000001" icon="lab-start" type="circle" label="Подмастерье" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-1" AchivementId="00000000-0000-0000-0000-000000000001" alternateAchievementId="00000000-0000-0000-0000-000000000101" icon="lab-start" type="circle" label="Подмастерье" rotation="0">
         <geometry x="3500" y="1970" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-2" AchivementId="00000000-0000-0000-0000-000000000002" icon="lab-code" type="circle" label="Первый коммит" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-2" AchivementId="00000000-0000-0000-0000-000000000002" alternateAchievementId="00000000-0000-0000-0000-000000000102" icon="lab-code" type="circle" label="Первый коммит" rotation="0">
         <geometry x="3500" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-3" AchivementId="00000000-0000-0000-0000-000000000003" icon="lab-progress" type="circle" label="Полпути пройдено!" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-3" AchivementId="00000000-0000-0000-0000-000000000003" alternateAchievementId="00000000-0000-0000-0000-000000000103" icon="lab-progress" type="circle" label="Полпути пройдено!" rotation="0">
         <geometry x="3500" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-4" AchivementId="00000000-0000-0000-0000-000000000004" icon="lab-master" type="circle" label="Лабораторный
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-4" AchivementId="00000000-0000-0000-0000-000000000004" alternateAchievementId="00000000-0000-0000-0000-000000000104" icon="lab-master" type="circle" label="Лабораторный
 ветеран" rotation="0">
         <geometry x="3500" y="1460" radius="50" border="true"/>
         <status state="locked"/>
@@ -61,19 +61,19 @@
     </node>
 
     <!-- Посещаемость лекций -->
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-5" AchivementId="00000000-0000-0000-0000-000000000005" icon="attendance-first" type="circle" label="Первое появление" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-5" AchivementId="00000000-0000-0000-0000-000000000005" alternateAchievementId="00000000-0000-0000-0000-000000000105" icon="attendance-first" type="circle" label="Первое появление" rotation="0">
         <geometry x="3700" y="1970" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-6" AchivementId="00000000-0000-0000-0000-000000000006" icon="attendance-regular" type="circle" label="Уверенный слушатель" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-6" AchivementId="00000000-0000-0000-0000-000000000006" alternateAchievementId="00000000-0000-0000-0000-000000000106" icon="attendance-regular" type="circle" label="Уверенный слушатель" rotation="0">
         <geometry x="3700" y="1800" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>
         <style alpha="1" border="true"/>
     </node>
-    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-7" AchivementId="00000000-0000-0000-0000-000000000007" icon="attendance-perfect" type="circle" label="Образцовый студент" rotation="0">
+    <node dialect="base" id="kqRZZZaIueUMFGOhbLgu-7" AchivementId="00000000-0000-0000-0000-000000000007" alternateAchievementId="00000000-0000-0000-0000-000000000107" icon="attendance-perfect" type="circle" label="Образцовый студент" rotation="0">
         <geometry x="3700" y="1630" radius="50" border="true"/>
         <status state="locked"/>
         <background color="#f0f4c3"/>

@@ -99,6 +99,7 @@ public sealed class AchievementProcessingCycle
         }
 
         var matchedIds = matchedEntities.Select(achievement => achievement.Id).ToList();
+        await using var transaction = await db.BeginAwardTransactionAsync(studentId, cancellationToken);
         var existingAchievementIds = (await db.StudentAchievements
             .AsNoTracking()
             .Where(item => item.StudentID == studentId)
@@ -168,6 +169,9 @@ public sealed class AchievementProcessingCycle
             db.AchievementAwardAuditEvents.AddRange(auditEvents);
             await db.SaveChangesAsync(cancellationToken);
         }
+
+        if (transaction != null)
+            await transaction.CommitAsync(cancellationToken);
 
         var matched = matchedEntities
             .Select(entity => new ProcessedAchievement(entity.Id, entity.Title))

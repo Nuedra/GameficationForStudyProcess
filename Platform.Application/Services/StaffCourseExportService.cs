@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Platform.Application.Contracts;
 using Platform.Core.Models;
+using Platform.Core.AchievementGraphs;
 using Platform.DataAccess.Postgress;
 using Platform.Lms;
 
@@ -93,9 +94,7 @@ public sealed class StaffCourseExportService(
 
         var snapshot = snapshotResult.Snapshot!;
         var graphTemplate = await graphTemplateProvider.GetTemplateAsync(cancellationToken);
-        var graphXml = BuildCourseGraphXml(
-            graphTemplate,
-            snapshot.Achievements.Select(achievement => achievement.Id).ToHashSet());
+        var graphXml = BuildCourseGraphXml(graphTemplate, snapshot);
         var exportId = Guid.NewGuid();
         var archive = await BuildArchiveAsync(
             snapshot,
@@ -488,7 +487,7 @@ public sealed class StaffCourseExportService(
 
     private static string BuildCourseGraphXml(
         string template,
-        IReadOnlySet<Guid> courseAchievementIds)
+        CourseExportSnapshot snapshot)
     {
         if (string.IsNullOrWhiteSpace(template))
             throw new InvalidDataException("Achievement graph XML template is empty.");
@@ -513,10 +512,15 @@ public sealed class StaffCourseExportService(
         if (root is null || root.Name.LocalName != "graph")
             throw new InvalidDataException("Achievement graph XML must have a graph root element.");
 
+        var sources = snapshot.Connections.ToLookup(edge => edge.TargetAchievementId, edge => edge.SourceAchievementId);
+        var nodes = snapshot.Achievements.Select(item => new AchievementGraphNodeState(
+            item.Id, AchievementGraphStatus.Locked, item.Title, PrerequisiteIds: sources[item.Id].ToArray())).ToList();
+        AchievementGraphLayout.Complete(root, nodes);
+        var courseAchievementIds = nodes.Select(node => node.AchievementId).ToHashSet();
         var retainedNodeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in root.Elements().Where(element => element.Name.LocalName == "node").ToList())
         {
-            var achievementId = GetGraphAchievementId(node);
+            var achievementId = AchievementGraphLayout.GetAchievementId(node);
             if (!achievementId.HasValue || !courseAchievementIds.Contains(achievementId.Value))
             {
                 node.Remove();
@@ -542,25 +546,6 @@ public sealed class StaffCourseExportService(
         }
 
         return document.ToString(SaveOptions.DisableFormatting);
-    }
-
-    private static Guid? GetGraphAchievementId(XElement node)
-    {
-        foreach (var attributeName in new[]
-                 {
-                     "achievementId",
-                     "AchievementId",
-                     "achievement-id",
-                     "data-achievement-id",
-                     "achivementId",
-                     "AchivementId"
-                 })
-        {
-            if (Guid.TryParse(node.Attribute(attributeName)?.Value, out var achievementId))
-                return achievementId;
-        }
-
-        return null;
     }
 
     private static byte[] SerializeJson<T>(T value) =>

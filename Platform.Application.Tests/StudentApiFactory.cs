@@ -500,11 +500,11 @@ public sealed class StudentApiFactory : WebApplicationFactory<Program>
             return Task.FromResult(
                 """
                 <graph>
-                  <node id="earned" AchivementId="00000000-0000-0000-0000-000000000002" label="Первый коммит">
+                  <node id="earned" AchivementId="00000000-0000-0000-0000-000000000002" alternateAchievementId="00000000-0000-0000-0000-000000000101" label="Первый коммит">
                     <geometry x="0" y="0"/>
                     <status state="locked"/>
                   </node>
-                  <node id="available" AchivementId="00000000-0000-0000-0000-000000000003" label="Полпути пройдено!">
+                  <node id="available" AchivementId="00000000-0000-0000-0000-000000000003" alternateAchievementId="00000000-0000-0000-0000-000000000102" label="Полпути пройдено!">
                     <geometry x="1" y="0"/>
                     <status state="locked"/>
                   </node>

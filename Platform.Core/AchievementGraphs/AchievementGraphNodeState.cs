@@ -10,4 +10,5 @@ public sealed record AchievementGraphNodeState(
     string? Condition = null,
     Guid? AwardId = null,
     bool IsFirstAnimationShown = true,
-    AchievementRarity? Rarity = null);
+    AchievementRarity? Rarity = null,
+    IReadOnlyCollection<Guid>? PrerequisiteIds = null);

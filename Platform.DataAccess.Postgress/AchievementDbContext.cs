@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Platform.DataAccess.Postgress;
 
@@ -16,6 +17,27 @@ public sealed class AchievementDbContext(DbContextOptions<AchievementDbContext> 
     public DbSet<AchievementConnectionEntity> AchievementConnections => Set<AchievementConnectionEntity>();
     public DbSet<AchievementAwardAuditEventEntity> AchievementAwardAuditEvents =>
         Set<AchievementAwardAuditEventEntity>();
+
+    // Serialize award changes for one student, including updates from other app instances.
+    // The transaction owns the lock, so commit and rollback both release it.
+    public async Task<IDbContextTransaction?> BeginAwardTransactionAsync(Guid studentId, CancellationToken token)
+    {
+        if (!Database.IsNpgsql())
+            return null;
+
+        var transaction = await Database.BeginTransactionAsync(token);
+        try
+        {
+            await Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({studentId.ToString()}, 0))", token);
+            return transaction;
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

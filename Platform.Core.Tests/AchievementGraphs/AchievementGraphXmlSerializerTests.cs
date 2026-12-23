@@ -51,6 +51,38 @@ public sealed class AchievementGraphXmlSerializerTests
     }
 
     [Fact]
+    public void Serialize_AwardOutsideTemplate_AddsVisibleNodeAndDependency()
+    {
+        var awardId = Guid.NewGuid();
+        var xml = _serializer.Serialize(
+            """
+            <graph>
+              <canvas width="200" height="200"/>
+              <node id="start" achievementId="11111111-1111-1111-1111-111111111111">
+                <geometry x="100.5" y="100"/>
+              </node>
+            </graph>
+            """,
+            [
+                new(EarnedAchievementId, AchievementGraphStatus.Earned),
+                new(AvailableAchievementId, AchievementGraphStatus.Earned, "Бонус",
+                    AwardId: awardId, IsFirstAnimationShown: false, PrerequisiteIds: [EarnedAchievementId])
+            ]);
+
+        var root = XDocument.Parse(xml).Root!;
+        var bonus = root.Elements("node").Single(n => (string?)n.Attribute("label") == "Бонус");
+        Assert.Equal(AvailableAchievementId, (Guid?)bonus.Attribute("AchivementId"));
+        Assert.Equal(awardId, (Guid?)bonus.Element("status")?.Attribute("pendingAwardId"));
+        Assert.Null(bonus.Element("status")?.Attribute("flag"));
+        var y = (double)bonus.Element("geometry")!.Attribute("y")!;
+        Assert.True(y > 200 && y < (double)root.Element("canvas")!.Attribute("height")!);
+        var edge = Assert.Single(root.Elements("edge"));
+        Assert.Equal("start", (string?)edge.Attribute("source"));
+        Assert.Equal(bonus.Attribute("id")!.Value, (string?)edge.Attribute("target"));
+        Assert.Equal("earned", (string?)edge.Element("status")?.Attribute("state"));
+    }
+
+    [Fact]
     public void Serialize_UpdatesNodeStatusesByAchievementId()
     {
         var xml = _serializer.Serialize(

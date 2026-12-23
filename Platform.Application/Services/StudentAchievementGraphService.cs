@@ -203,10 +203,10 @@ public sealed class StudentAchievementGraphService(
         return achievements.Select(achievement =>
         {
             var id = achievement.AchievementId;
-            var templateId = ResolveTemplateAchievementId(achievement);
+            var sources = dependenciesByTarget.GetValueOrDefault(id);
             var status = ResolveStatus(id, earnedIds, dependenciesByTarget);
             if (status == AchievementGraphStatus.Locked)
-                return new AchievementGraphNodeState(templateId, status, achievement.Title);
+                return new AchievementGraphNodeState(id, status, achievement.Title, PrerequisiteIds: sources);
 
             var condition = DescribeCriterion(achievement);
             if (dependenciesByTarget.TryGetValue(id, out var prerequisites))
@@ -225,8 +225,8 @@ public sealed class StudentAchievementGraphService(
 
             var award = awards.GetValueOrDefault(id);
             return new AchievementGraphNodeState(
-                templateId, status, achievement.Title, achievement.Description, condition,
-                award?.Id, award?.IsFirstAnimationShown ?? true, achievement.Rarity);
+                id, status, achievement.Title, achievement.Description, condition,
+                award?.Id, award?.IsFirstAnimationShown ?? true, achievement.Rarity, sources);
         }).ToList();
     }
 
@@ -268,18 +268,6 @@ public sealed class StudentAchievementGraphService(
             "lowscore" => "результат от 60 % до 70 % (не включая 70 %)",
             _ => $"отметка «{tag}»"
         };
-    }
-
-    private static Guid ResolveTemplateAchievementId(CourseAchievementGraphNode achievement)
-    {
-        if (TryParseTemplateAchievementNumber(achievement.CriteriaExpression, out var number))
-        {
-            return Guid.Parse(
-                "00000000-0000-0000-0000-" +
-                number.ToString("D12", CultureInfo.InvariantCulture));
-        }
-
-        return achievement.AchievementId;
     }
 
     private static bool TryParseTemplateAchievementNumber(
