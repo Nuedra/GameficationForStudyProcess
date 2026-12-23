@@ -15,10 +15,16 @@
                     @if (authenticationState.User.IsInRole("student") && authenticationState.User.TryGetUserId(out var studentId))
                     {
                         <NotificationBell @key="studentId" StudentId="@studentId" />
+                        <a class="profile-link text-muted small text-truncate ms-0" href="profile" title="Профиль студента">
+                            <span class="oi oi-person me-1" aria-hidden="true"></span>@authenticationState.User.Identity?.Name
+                        </a>
                     }
-                    <span class="text-muted small text-truncate">
-                        <span class="oi oi-person me-1" aria-hidden="true"></span>@authenticationState.User.Identity?.Name
-                    </span>
+                    else
+                    {
+                        <span class="text-muted small text-truncate">
+                            <span class="oi oi-person me-1" aria-hidden="true"></span>@authenticationState.User.Identity?.Name
+                        </span>
+                    }
                     <a class="btn btn-sm btn-outline-secondary" href="logout">
                         <span class="oi oi-account-logout me-1" aria-hidden="true"></span>Выйти
                     </a>

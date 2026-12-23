@@ -32,6 +32,16 @@ main {
         text-overflow: ellipsis;
     }
 
+.profile-link {
+    text-decoration: none;
+    text-underline-offset: 0.2em;
+}
+
+.profile-link:hover,
+.profile-link:focus-visible {
+    text-decoration: underline;
+}
+
 @media (max-width: 640.98px) {
     .top-row {
         gap: .6rem !important;
