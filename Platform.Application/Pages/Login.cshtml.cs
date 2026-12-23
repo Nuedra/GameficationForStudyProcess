@@ -11,6 +11,9 @@ public sealed class LoginModel(
     [BindProperty]
     public string UserId { get; set; } = string.Empty;
 
+    [BindProperty]
+    public bool RememberMe { get; set; }
+
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
 
@@ -31,7 +34,7 @@ public sealed class LoginModel(
             return Page();
         }
 
-        var user = await userSessionService.SignInAsync(HttpContext, userId, cancellationToken);
+        var user = await userSessionService.SignInAsync(HttpContext, userId, RememberMe, cancellationToken);
         if (user is null)
         {
             logger.LogWarning(

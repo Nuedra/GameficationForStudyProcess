@@ -132,10 +132,10 @@ try
     });
     builder.Services.AddAuthorization();
     builder.Services.AddScoped<PlatformCookieAuthenticationEvents>();
-    builder.Services.AddSingleton<InMemoryAuthenticationTicketStore>();
+    builder.Services.AddSingleton<DatabaseAuthenticationTicketStore>();
     builder.Services
         .AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
-        .Configure<InMemoryAuthenticationTicketStore>((options, ticketStore) =>
+        .Configure<DatabaseAuthenticationTicketStore>((options, ticketStore) =>
             options.SessionStore = ticketStore);
     builder.Services
         .AddOptions<GuidAuthenticationOptions>()

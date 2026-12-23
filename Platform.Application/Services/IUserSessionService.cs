@@ -7,6 +7,7 @@ public interface IUserSessionService
     Task<AuthenticatedUserDto?> SignInAsync(
         HttpContext httpContext,
         Guid userId,
+        bool rememberMe = false,
         CancellationToken cancellationToken = default);
 
     Task SignOutAsync(HttpContext httpContext);

@@ -10,6 +10,7 @@ public sealed class AchievementDbContext(DbContextOptions<AchievementDbContext> 
     : DbContext(options)
 {
     public DbSet<AchievementEntity> Achievements => Set<AchievementEntity>();
+    public DbSet<AuthenticationTicketEntity> AuthenticationTickets => Set<AuthenticationTicketEntity>();
     public DbSet<StudentAchievementEntity> StudentAchievements => Set<StudentAchievementEntity>();
     public DbSet<AchievementCriteriaEntity> AchievementCriterias => Set<AchievementCriteriaEntity>();
     public DbSet<AchievementConnectionEntity> AchievementConnections => Set<AchievementConnectionEntity>();
@@ -19,6 +20,13 @@ public sealed class AchievementDbContext(DbContextOptions<AchievementDbContext> 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<AuthenticationTicketEntity>(entity =>
+        {
+            entity.ToTable("authentication_tickets");
+            entity.HasKey(ticket => ticket.Id);
+            entity.HasIndex(ticket => ticket.ExpiresUtc);
+        });
 
         ConfigureAchievements(modelBuilder);
         ConfigureStudentAchievements(modelBuilder);

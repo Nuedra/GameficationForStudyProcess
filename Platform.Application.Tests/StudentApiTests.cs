@@ -50,6 +50,44 @@ public sealed class StudentApiTests(StudentApiFactory factory)
     }
 
     [Theory]
+    [InlineData(false, 8)]
+    [InlineData(true, 720)]
+    public async Task Login_RememberMe_ControlsLifetimeAndLogoutRevokesTicket(bool rememberMe, int hours)
+    {
+        factory.ResetDatabase();
+        // Keep the original cookie after logout to verify server-side revocation.
+        using var client = factory.CreateClient(new()
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+        using var csrfResponse = await client.GetAsync("/api/auth/csrf");
+        var csrf = await csrfResponse.Content.ReadFromJsonAsync<CsrfTokenDto>();
+        var csrfCookie = csrfResponse.Headers.GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("Platform.Antiforgery=")).Split(';')[0];
+        client.DefaultRequestHeaders.Add("Cookie", csrfCookie);
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf!.Token);
+
+        using var login = await client.PostAsJsonAsync("/api/auth/login",
+            new GuidLoginRequest(StudentApiFactory.StudentId, rememberMe));
+        login.EnsureSuccessStatusCode();
+        var authCookie = login.Headers.GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("Platform.Auth="));
+        Assert.Equal(rememberMe, authCookie.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+        client.DefaultRequestHeaders.Remove("Cookie");
+        client.DefaultRequestHeaders.Add("Cookie", $"{csrfCookie}; {authCookie.Split(';')[0]}");
+        var session = await client.GetFromJsonAsync<AuthenticatedSessionDto>("/api/auth/session", JsonOptions);
+        Assert.Equal(TimeSpan.FromHours(hours), session!.ExpiresUtc - session.IssuedUtc);
+
+        await SetCsrfToken(client);
+        using var logout = await client.PostAsync("/api/auth/logout", null);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        using var afterLogout = await client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
+    }
+
+    [Theory]
     [InlineData("b1000000-0000-0000-0000-000000000001", UserRole.Teacher)]
     [InlineData("b2000000-0000-0000-0000-000000000001", UserRole.Administrator)]
     public async Task Login_ConfiguredPrivilegedUser_ReturnsServerAssignedRole(
